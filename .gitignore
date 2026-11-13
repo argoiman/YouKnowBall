@@ -1,0 +1,11 @@
+build/
+deliverables/
+.venv/
+__pycache__/
+*.pyc
+*.o
+*.obj
+*.pdb
+*.log
+.vscode/
+.env
