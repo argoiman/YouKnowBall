@@ -15,7 +15,7 @@ Radius visual dan fisika bola adalah 15 piksel, dengan diameter 30 piksel pada t
 - C++14.
 - SFML 2.4.2.
 - GCC 15.2.0 dari MSYS2 UCRT64 pada Windows x64.
-- Script build Python 3, tanpa paket tambahan untuk build aplikasi.
+- Build langsung menggunakan `g++`.
 
 ## Cara Build
 
@@ -24,18 +24,22 @@ Diperlukan MSYS2 UCRT64 dengan GCC dan SDK SFML 2.4.2 yang dibangun untuk toolch
 Konfigurasi berikut diuji pada Windows. Jalankan dari folder source melalui PowerShell, lalu ganti lokasi SDK sesuai instalasi:
 
 ```powershell
-$env:CXX = "C:/msys64/ucrt64/bin/g++.exe"
-$env:SFML_ROOT = "C:/SDK/SFML-2.4.2-ucrt64"
-python build.py
+$sfml = "C:/SDK/SFML-2.4.2-ucrt64"
+& "C:/msys64/ucrt64/bin/g++.exe" -std=c++14 -Wall -Wextra -Wpedantic -Iinclude "-I$sfml/include" "-L$sfml/lib" src/Ball.cpp src/Table.cpp src/Cue.cpp src/ScreenManager.cpp src/GameApp.cpp src/main.cpp -o YouKnowBall.exe -lsfml-graphics -lsfml-window -lsfml-system
 ```
 
-Hasilnya berada di `build/YouKnowBall.exe`. Script menyalin aset dan DLL yang diperlukan ke folder build. Build aplikasi menggunakan PNG yang tersedia, jadi tidak perlu menjalankan generator aset.
+Hasilnya adalah `YouKnowBall.exe` di folder source. Untuk pengembangan, tambahkan folder `bin` SDK dan UCRT64 ke PATH pada terminal yang sama, lalu jalankan dari folder source agar aset ditemukan:
 
-Untuk mereproduksi sprite, pasang Pillow pada Python, lalu jalankan `python tools/generate_ball_sprites.py`. Nomor bola sudah menyatu dalam sprite, bukan teks yang digambar terpisah.
+```powershell
+$env:PATH = "$sfml/bin;C:/msys64/ucrt64/bin;$env:PATH"
+.\YouKnowBall.exe
+```
+
+Untuk distribusi mandiri, gunakan folder `playable` yang sudah berisi executable, DLL runtime yang diperlukan, serta aset. PNG bola sudah tersedia dan tidak memerlukan generator. Nomor menyatu dalam sprite, bukan teks yang digambar terpisah.
 
 ## Cara Menjalankan
 
-Dari hasil build, buka folder `build` lalu jalankan `YouKnowBall.exe`. Pada paket penyerahan, jalankan `playable/YouKnowBall.exe` dari folder `playable`. Pertahankan DLL, folder `assets`, dan lisensi yang menyertainya. Paket playable tidak memerlukan compiler atau SDK SFML.
+Dari hasil build, jalankan `YouKnowBall.exe` dari folder source dengan PATH pengembangan di atas. Pada paket penyerahan, jalankan `playable/YouKnowBall.exe` dari folder `playable`. Pertahankan DLL, folder `assets`, dan lisensi yang menyertainya. Paket playable tidak memerlukan compiler atau SDK SFML.
 
 Aset dibaca relatif terhadap working directory. Jika menjalankan melalui terminal, pindah dahulu ke folder executable:
 
@@ -65,4 +69,4 @@ Beberapa method baseline masih berupa deklarasi tanpa definisi, antara lain `Bal
 
 ## Aset dan Lisensi
 
-Sprite bola dibuat secara programatis melalui generator dalam repository. Font Source Sans 3 menggunakan SIL Open Font License, tersedia di `assets/fonts/LICENSE.txt`. Lisensi library runtime disertakan di folder `licenses` pada paket penyerahan. Atribusi dan catatan distribusi tersedia di `licenses/NOTICE.txt`.
+Sprite bola dibuat secara programatis dan disertakan sebagai PNG siap pakai. Font Source Sans 3 menggunakan SIL Open Font License, tersedia di `assets/fonts/LICENSE.txt`. Lisensi library runtime disertakan di folder `licenses` pada paket penyerahan. Atribusi dan catatan distribusi tersedia di `licenses/NOTICE.txt`.
