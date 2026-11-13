@@ -65,4 +65,4 @@ Beberapa method baseline masih berupa deklarasi tanpa definisi, antara lain `Bal
 
 ## Aset dan Lisensi
 
-Sprite bola dibuat secara programatis melalui generator dalam repository. Font Source Sans 3 menggunakan SIL Open Font License, tersedia di `assets/fonts/LICENSE.txt`. Lisensi library runtime disertakan di folder `licenses` pada paket penyerahan.
+Sprite bola dibuat secara programatis melalui generator dalam repository. Font Source Sans 3 menggunakan SIL Open Font License, tersedia di `assets/fonts/LICENSE.txt`. Lisensi library runtime disertakan di folder `licenses` pada paket penyerahan. Atribusi dan catatan distribusi tersedia di `licenses/NOTICE.txt`.
