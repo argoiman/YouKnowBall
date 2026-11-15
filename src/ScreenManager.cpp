@@ -7,8 +7,10 @@ Penulis: Kelompok 9 - DPBO
 #include "ScreenManager.hpp"
 #include "TableGeometry.hpp"
 #include <cmath>
+#include <algorithm>
 #include <vector>
 #include <string>
+#include <sstream>
 #include <stdexcept>
 #include <iostream>
 
@@ -345,15 +347,124 @@ namespace RenderHelpers {
         modeInfo.setPosition(1100.0f - mBounds.width, 60.0f);
         target.draw(modeInfo);
     }
+	
+	void drawPowerBar(sf::RenderTarget& target, const Cue& cue,
+                  const sf::Font& font) {
 
+	    const float barX = 1170.0f;
+	    const float barY = 245.0f;
+	    const float barWidth = 36.0f;
+	    const float barHeight = 270.0f;
+	
+	    // Membuat gradasi warna dari hijau ke merah
+	    const int segments = 30;
+	    const float segmentHeight = barHeight / segments;
+	
+	    for (int i = 0; i < segments; i++) {
+	
+	        float ratio = static_cast<float>(i) / (segments - 1);
+	
+	        sf::Color color;
+	
+	        if (ratio < 0.33f) {
+	            float t = ratio / 0.33f;
+	
+	            color = sf::Color(
+	                0,
+	                static_cast<sf::Uint8>(190 + 40 * t),
+	                70
+	            );
+	        }
+	        else if (ratio < 0.66f) {
+	            float t = (ratio - 0.33f) / 0.33f;
+	
+	            color = sf::Color(
+	                255,
+	                static_cast<sf::Uint8>(230 - 90 * t),
+	                0
+	            );
+	        }
+	        else {
+	            float t = (ratio - 0.66f) / 0.34f;
+	
+	            color = sf::Color(
+	                255,
+	                static_cast<sf::Uint8>(140 - 140 * t),
+	                0
+	            );
+	        }
+	
+	        sf::RectangleShape segment(
+	            sf::Vector2f(barWidth, segmentHeight + 0.5f)
+	        );
+	
+	        // Segmen pertama berada di bagian bawah.
+	        segment.setPosition(
+	            barX,
+	            barY + barHeight - (i + 1) * segmentHeight
+	        );
+	
+	        segment.setFillColor(color);
+	        target.draw(segment);
+	    }
+	
+	    // Garis tepi power bar
+	    sf::RectangleShape outline(
+	        sf::Vector2f(barWidth, barHeight)
+	    );
+	
+	    outline.setPosition(barX, barY);
+	    outline.setFillColor(sf::Color::Transparent);
+	    outline.setOutlineThickness(2.0f);
+	    outline.setOutlineColor(sf::Color::White);
+	
+	    target.draw(outline);
+	
+	    // Penanda putih sesuai nilai power
+	    float power = cue.getPower();
+	
+	    float markerY = barY + barHeight -
+	                    (power / 100.0f) * barHeight;
+	
+	    sf::RectangleShape marker(
+	        sf::Vector2f(barWidth + 14.0f, 5.0f)
+	    );
+	
+	    marker.setPosition(barX - 7.0f, markerY - 2.5f);
+	    marker.setFillColor(sf::Color::White);
+	
+	    target.draw(marker);
+	
+	    // Menampilkan persentase power
+	    std::stringstream ss;
+	    ss << static_cast<int>(power) << "%";
+	
+	    sf::Text powerText;
+	    powerText.setFont(font);
+	    powerText.setString(ss.str());
+	    powerText.setCharacterSize(20);
+	    powerText.setFillColor(sf::Color::White);
+	
+	    sf::FloatRect textBounds = powerText.getLocalBounds();
+	
+	    powerText.setPosition(
+	        barX + (barWidth - textBounds.width) / 2.0f
+	            - textBounds.left,
+	        barY + barHeight + 10.0f
+	    );
+	
+	    target.draw(powerText);
+	}
 } // namespace RenderHelpers
 
-ScreenManager::ScreenManager(Table& tbl, Cue& c)
+ScreenManager::ScreenManager(Table& tbl, Cue& c, HumanController& controller)
     : table(tbl),
       cue(c),
+      humanController(controller),
       currentScreen(ScreenType::GAME),
       previousScreen(ScreenType::MAIN_MENU),
       mousePosition(0, 0),
+	  powerBarDragging(false),
       currentViewport(0.0f, 0.0f, 1.0f, 1.0f),
       currentMode(GameType::EIGHT_BALL),
       fontsLoaded(false) {
@@ -398,22 +509,196 @@ ScreenType ScreenManager::getCurrentScreen() const {
     return currentScreen;
 }
 
-void ScreenManager::handleEvent(const sf::Event& event) {
-    if (event.type == sf::Event::MouseMoved) {
-        mousePosition = sf::Vector2i(event.mouseMove.x, event.mouseMove.y);
-    } else if (event.type == sf::Event::KeyPressed) {
+void ScreenManager::handleEvent(const sf::Event& event, const sf::Vector2f& logicalMousePosition) {
+    // Menyimpan posisi mouse dalam koordinat logis game
+    mousePosition = sf::Vector2i(
+        static_cast<int>(logicalMousePosition.x),
+        static_cast<int>(logicalMousePosition.y)
+    );
+
+    // Mengganti mode permainan
+    if (event.type == sf::Event::KeyPressed) {
         if (event.key.code == sf::Keyboard::Num8) {
             currentMode = GameType::EIGHT_BALL;
             table.initialize(GameType::EIGHT_BALL);
-        } else if (event.key.code == sf::Keyboard::Num9) {
+
+            cue.setPower(0.0f);
+            humanController.cancelPendingInput();
+        }
+        else if (event.key.code == sf::Keyboard::Num9) {
             currentMode = GameType::NINE_BALL;
             table.initialize(GameType::NINE_BALL);
+
+            cue.setPower(0.0f);
+            humanController.cancelPendingInput();
         }
+    }
+    
+    // Input permainan diteruskan ke Human
+    if (currentScreen == ScreenType::GAME) {
+        humanController.handleEvent(event, logicalMousePosition);
     }
 }
 
 void ScreenManager::update(float deltaTime) {
-    (void)deltaTime;
+    // Membatasi delta time agar gerakan tetap stabil
+    if (deltaTime > 0.05f) {
+        deltaTime = 0.05f;
+    }
+
+    std::vector<Ball>& balls = table.getBalls();
+
+    const float left = TableGeometry::PLAYING_AREA_X;
+    const float right = left + TableGeometry::PLAYING_AREA_WIDTH;
+    const float top = TableGeometry::PLAYING_AREA_Y;
+    const float bottom = top + TableGeometry::PLAYING_AREA_HEIGHT;
+
+    // 1. Memperbarui posisi dan kecepatan setiap bola
+    for (auto& ball : balls) {
+        if (ball.isPocketed()) {
+            continue;
+        }
+
+        ball.updatePosition(deltaTime);
+        sf::Vector2f velocity = ball.getVelocity();
+
+        // Gesekan agar bola melambat secara bertahap
+        const float friction = std::pow(0.985f, deltaTime * 60.0f);
+        velocity *= friction;
+
+        // Menghentikan bola ketika kecepatannya sangat kecil
+        float speedSquared =
+            velocity.x * velocity.x +
+            velocity.y * velocity.y;
+
+        if (speedSquared < 64.0f) {
+            velocity = sf::Vector2f(0.0f, 0.0f);
+        }
+
+        ball.setVelocity(velocity);
+
+        // 2. Pantulan pada bantalan meja
+        sf::Vector2f position = ball.getPosition();
+        const float radius = ball.getRadius();
+
+        if (position.x - radius < left) {
+            position.x = left + radius;
+            velocity.x = std::abs(velocity.x) * 0.85f;
+        }
+        else if (position.x + radius > right) {
+            position.x = right - radius;
+            velocity.x = -std::abs(velocity.x) * 0.85f;
+        }
+
+        if (position.y - radius < top) {
+            position.y = top + radius;
+            velocity.y = std::abs(velocity.y) * 0.85f;
+        }
+        else if (position.y + radius > bottom) {
+            position.y = bottom - radius;
+            velocity.y = -std::abs(velocity.y) * 0.85f;
+        }
+
+        ball.setPosition(position);
+        ball.setVelocity(velocity);
+
+        // 3. Memeriksa apakah bola masuk pocket
+        for (const auto& pocket : table.getPockets()) {
+
+            float dx = position.x - pocket.centerPosition.x;
+            float dy = position.y - pocket.centerPosition.y;
+            float distanceSquared = dx * dx + dy * dy;
+
+            if (distanceSquared <
+                pocket.captureRadius * pocket.captureRadius) {
+
+                ball.setPocketed(true);
+                ball.stop();
+                break;
+            }
+        }
+    }
+
+    // 4. Memeriksa tabrakan antarbola
+    for (std::size_t i = 0; i < balls.size(); i++) {
+
+        Ball& ballA = balls[i];
+
+        if (ballA.isPocketed()) {
+            continue;
+        }
+
+        for (std::size_t j = i + 1; j < balls.size(); j++) {
+
+            Ball& ballB = balls[j];
+
+            if (ballB.isPocketed()) {
+                continue;
+            }
+
+            sf::Vector2f posA = ballA.getPosition();
+            sf::Vector2f posB = ballB.getPosition();
+            sf::Vector2f difference = posB - posA;
+
+            float distanceSquared =
+                difference.x * difference.x +
+                difference.y * difference.y;
+
+            float minDistance = ballA.getRadius() + ballB.getRadius();
+
+            if (distanceSquared >= minDistance * minDistance) {
+                continue;
+            }
+
+            float distance = std::sqrt(distanceSquared);
+
+            if (distance < 0.0001f) {
+                continue;
+            }
+
+            // Arah normal tabrakan
+            sf::Vector2f normal = difference / distance;
+
+            // Memisahkan bola yang saling bertumpuk
+            float overlap = minDistance - distance;
+
+            posA -= normal * (overlap * 0.5f);
+            posB += normal * (overlap * 0.5f);
+
+            ballA.setPosition(posA);
+            ballB.setPosition(posB);
+
+            // Menghitung kecepatan relatif
+            sf::Vector2f relativeVelocity =
+                ballB.getVelocity() - ballA.getVelocity();
+
+            float velocityAlongNormal =
+                relativeVelocity.x * normal.x +
+                relativeVelocity.y * normal.y;
+
+            if (velocityAlongNormal > 0.0f) {
+                continue;
+            }
+
+            // Impuls tabrakan
+            const float restitution = 0.95f;
+
+            float impulseStrength =
+                -(1.0f + restitution) *
+                velocityAlongNormal / 2.0f;
+
+            sf::Vector2f impulse =
+                normal * impulseStrength;
+
+            ballA.setVelocity(
+                ballA.getVelocity() - impulse
+            );
+
+            ballB.setVelocity(
+                ballB.getVelocity() + impulse
+            );
+        }
+    }
 }
 
 void ScreenManager::render(sf::RenderTarget& target) {
@@ -432,6 +717,9 @@ void ScreenManager::render(sf::RenderTarget& target) {
     RenderHelpers::drawAimGuideline(target, table, cue);
     RenderHelpers::drawCueStick(target, table, cue);
     RenderHelpers::drawHeaderHUD(target, currentMode, fontBold, fontRegular);
+    
+    // Render power bar
+    RenderHelpers::drawPowerBar(target, cue, fontRegular);
 }
 
 void ScreenManager::setViewport(const sf::FloatRect& viewport) {

@@ -12,6 +12,7 @@ Penulis: Kelompok 9 - DPBO
 #include "GameTypes.hpp"
 #include "Table.hpp"
 #include "Cue.hpp"
+#include "HumanController.hpp"
 
 class ScreenManager;
 
@@ -35,6 +36,7 @@ private:
     // Technical wiring Stage 1: GameApp memiliki Table, Cue, dan ScreenManager
     Table table;
     Cue cue;
+    HumanController humanController;
     std::unique_ptr<ScreenManager> screenManager;
     AppSettings currentSettings;
 

@@ -53,3 +53,11 @@ int Ball::getNumber() const {
 float Ball::getRadius() const {
     return radius;
 }
+
+void Ball::applyImpulse(const sf::Vector2f& impulse) {
+    velocity += impulse;
+}
+
+void Ball::updatePosition(float deltaTime) {
+    position += velocity * deltaTime;
+}

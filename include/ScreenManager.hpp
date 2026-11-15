@@ -12,14 +12,17 @@ Penulis: Kelompok 9 - DPBO
 #include "GameTypes.hpp"
 #include "Table.hpp"
 #include "Cue.hpp"
+#include "HumanController.hpp"
 
 class ScreenManager {
 private:
     Table& table;
     Cue& cue;
+    HumanController& humanController;
     ScreenType currentScreen;
     ScreenType previousScreen;
     sf::Vector2i mousePosition;
+    bool powerBarDragging;
     sf::FloatRect currentViewport;
     GameType currentMode;
 
@@ -30,12 +33,12 @@ private:
 
 public:
     // Constructor injection sesuai persetujuan master untuk technical wiring Stage 1
-    ScreenManager(Table& table, Cue& cue);
+    ScreenManager(Table& table, Cue& cue, HumanController& humanController);
 
     // Baseline methods sesuai spesifikasi v04 readmeFinal.md
     void setScreen(ScreenType screen);
     ScreenType getCurrentScreen() const;
-    void handleEvent(const sf::Event& event);
+    void handleEvent(const sf::Event& event, const sf::Vector2f& logicalMousePosition);
     void update(float deltaTime);
     void render(sf::RenderTarget& target);
     void setViewport(const sf::FloatRect& viewport);

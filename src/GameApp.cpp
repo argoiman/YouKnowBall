@@ -9,7 +9,8 @@ Penulis: Kelompok 9 - DPBO
 #include <iostream>
 
 GameApp::GameApp()
-    : running(false) {
+    : running(false),
+	humanController(&cue, &table){
 }
 
 GameApp::~GameApp() = default;
@@ -30,7 +31,7 @@ bool GameApp::initialize() {
 
     // Buat ScreenManager dengan constructor injection Table & Cue
     try {
-        screenManager = std::unique_ptr<ScreenManager>(new ScreenManager(table, cue));
+        screenManager = std::unique_ptr<ScreenManager>(new ScreenManager(table, cue, humanController));
     } catch (const std::exception& e) {
         std::cerr << "GameApp::initialize gagal: " << e.what() << std::endl;
         return false;
@@ -60,15 +61,45 @@ void GameApp::run() {
 
 void GameApp::processEvents() {
     sf::Event event;
+
     while (window.pollEvent(event)) {
         if (event.type == sf::Event::Closed) {
             running = false;
             window.close();
-        } else if (event.type == sf::Event::Resized) {
+        }
+        else if (event.type == sf::Event::Resized) {
             applyDisplaySettings(currentSettings);
-        } else {
+        }
+        else {
             if (screenManager) {
-                screenManager->handleEvent(event);
+                sf::Vector2i pixelPosition(0, 0);
+
+                // Mengambil posisi mouse saat bergerak
+                if (event.type == sf::Event::MouseMoved) {
+                    pixelPosition = sf::Vector2i(
+                        event.mouseMove.x,
+                        event.mouseMove.y
+                    );
+                }
+                // Mengambil posisi mouse saat tombol ditekan atau dilepaskan
+                else if (event.type == sf::Event::MouseButtonPressed ||
+                         event.type == sf::Event::MouseButtonReleased) {
+                    pixelPosition = sf::Vector2i(
+                        event.mouseButton.x,
+                        event.mouseButton.y
+                    );
+                }
+                // Mengambil posisi mouse untuk event lainnya
+                else {
+                    pixelPosition = sf::Mouse::getPosition(window);
+                }
+
+                // Mengubah koordinat pixel menjadi koordinat logis game
+                sf::Vector2f logicalMousePosition =
+                    window.mapPixelToCoords(pixelPosition);
+
+                // Meneruskan event dan posisi mouse ke ScreenManager
+                screenManager->handleEvent(event, logicalMousePosition);
             }
         }
     }
