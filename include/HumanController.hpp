@@ -3,65 +3,56 @@
 
 /*
 Program: YouKnowBall
-Deskripsi: Mengelola input pemain manusia, arah bidikan, kekuatan tembakan, dan pembuatan ShotCommand.
+Deskripsi: Implementasi kontrol pemain manusia berbasis mouse dan keyboard sesuai kontrak baseline
 Penulis: Kelompok 9 - DPBO
 */
 
+#include <SFML/Window/Event.hpp>
+#include <SFML/System/Vector2.hpp>
 #include "PlayerController.hpp"
 #include "Cue.hpp"
 #include "Table.hpp"
 
-#include <SFML/Window/Event.hpp>
-#include <SFML/System/Vector2.hpp>
-
 class HumanController : public PlayerController {
 private:
-    // Objek Cue dan Table yang digunakan dalam permainan
+    enum class DragMode {
+        NONE,
+        AIM_TABLE,
+        AIM_STICK,
+        POWER_BAR
+    };
+
     Cue* cue;
-    Table* table;
+    const Table* table;
 
-    // Status proses input pemain
     bool isDragging;
-    bool isSettingPower;
-    bool shotCommandReady;
-
-    // Posisi mouse saat melakukan drag
+    DragMode dragMode;
     sf::Vector2f dragStartPosition;
     sf::Vector2f currentMousePosition;
-
-    // Arah bidikan dan kekuatan tembakan
-    sf::Vector2f currentDirection;
     float dragSensitivity;
+    sf::Vector2f currentDirection;
     float currentPower;
 
-    // Menyimpan perintah tembakan sementara
+    bool shotCommandReady;
     ShotCommand pendingShot;
 
+    bool isPointOnCueStick(const sf::Vector2f& pos, const sf::Vector2f& cueBallPos) const;
+
 public:
-    // Menghubungkan HumanController dengan Cue dan Table
-    HumanController(Cue* cue, Table* table);
+    HumanController(Cue* cue = nullptr, const Table* table = nullptr);
 
-    // Mengolah input mouse dan keyboard
-    void handleEvent(
-        const sf::Event& event,
-        const sf::Vector2f& logicalMousePosition
-    );
-
-    // Memperbarui kondisi input pemain
-    void update(float deltaTime);
-
-    // Memeriksa ketersediaan perintah tembakan
-    bool hasShotCommand() const;
-
-    // Mengambil perintah tembakan
-    ShotCommand consumeShotCommand();
-
-    // Membatalkan input atau perintah tembakan
-    void cancelPendingInput();
-
-    // Mengatur objek Cue yang digunakan
+    void handleEvent(const sf::Event& event, const sf::Vector2f& logicalMousePosition);
+    void update(float deltaTime) override;
+    bool hasShotCommand() const override;
+    ShotCommand consumeShotCommand() override;
+    void cancelPendingInput() override;
     void setCue(Cue* cue);
+
+    // Technical wiring helper untuk integrasi dengan MatchSession & HUD
+    void setTable(const Table* table);
+    void setSensitivity(float sensitivity);
+    bool isSettingPower() const;
+    float getCurrentPower() const;
 };
 
-#endif
-
+#endif // HUMAN_CONTROLLER_HPP

@@ -7,24 +7,18 @@ Deskripsi: Definisi kelas ScreenManager untuk mengelola navigasi layar dan visua
 Penulis: Kelompok 9 - DPBO
 */
 
-#include <SFML/Graphics.hpp>
 #include <array>
+#include <SFML/Graphics.hpp>
 #include "GameTypes.hpp"
-#include "Table.hpp"
-#include "Cue.hpp"
-#include "HumanController.hpp"
+#include "MatchSession.hpp"
 
 class ScreenManager {
 private:
-    Table& table;
-    Cue& cue;
-    HumanController& humanController;
+    MatchSession& matchSession;
     ScreenType currentScreen;
     ScreenType previousScreen;
     sf::Vector2i mousePosition;
-    bool powerBarDragging;
     sf::FloatRect currentViewport;
-    GameType currentMode;
 
     std::array<sf::Texture, 16> ballTextures;
     sf::Font fontBold;
@@ -32,10 +26,9 @@ private:
     bool fontsLoaded;
 
 public:
-    // Constructor injection sesuai persetujuan master untuk technical wiring Stage 1
-    ScreenManager(Table& table, Cue& cue, HumanController& humanController);
+    explicit ScreenManager(MatchSession& session);
 
-    // Baseline methods sesuai spesifikasi v04 readmeFinal.md
+    // Baseline methods sesuai spesifikasi v04 accPanduanReadme.md
     void setScreen(ScreenType screen);
     ScreenType getCurrentScreen() const;
     void handleEvent(const sf::Event& event, const sf::Vector2f& logicalMousePosition);
