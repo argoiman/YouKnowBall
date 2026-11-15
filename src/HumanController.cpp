@@ -1,183 +1,209 @@
 /*
 Program: YouKnowBall
-Deskripsi: Implementasi pengelolaan input pemain manusia, pengaturan arah bidikan, kekuatan tembakan, dan pembuatan ShotCommand.
+Deskripsi: Implementasi Mode Bidik Ganda (meja/batang stik), drag PWR 15 bar, dan pembatalan via Space
 Penulis: Kelompok 9 - DPBO
 */
 
 #include "HumanController.hpp"
+#include "TableGeometry.hpp"
 #include <algorithm>
+#include <cmath>
 
-// Constructor untuk menghubungkan HumanController dengan Cue dan Table
-HumanController::HumanController(Cue* c, Table* t)
+HumanController::HumanController(Cue* c, const Table* t)
     : cue(c),
       table(t),
       isDragging(false),
-      isSettingPower(false),
-      shotCommandReady(false),
+      dragMode(DragMode::NONE),
       dragStartPosition(0.0f, 0.0f),
       currentMousePosition(0.0f, 0.0f),
+      dragSensitivity(1.0f),
       currentDirection(1.0f, 0.0f),
-      dragSensitivity(100.0f / 270.0f),
-      currentPower(0.0f) {
+      currentPower(0.0f),
+      shotCommandReady(false) {
 }
 
-// Mengolah input mouse dan keyboard dari pemain
-void HumanController::handleEvent(
-    const sf::Event& event,
-    const sf::Vector2f& logicalMousePosition
-) {
-    // Mengatur arah bidikan ketika mouse bergerak
-    if (event.type == sf::Event::MouseMoved) {
-
-        currentMousePosition = logicalMousePosition;
-
-        // Jika sedang mengatur power, perbarui nilai power
-        if (isSettingPower && isDragging) {
-
-            const float barBottom = 515.0f;
-
-            currentPower = (barBottom - currentMousePosition.y)
-                           * dragSensitivity;
-
-            currentPower = std::max(0.0f,
-                         std::min(100.0f, currentPower));
-
-            if (cue) {
-                cue->setPower(currentPower);
-            }
-        }
-
-        // Jika tidak sedang mengatur power, perbarui arah bidikan
-        else if (!shotCommandReady && cue && table) {
-
-            const Ball* cueBall = table->getBall(0);
-
-            if (cueBall && !cueBall->isPocketed()) {
-
-                currentDirection = logicalMousePosition
-                                   - cueBall->getPosition();
-
-                cue->setAimDirection(currentDirection);
-            }
-        }
+bool HumanController::isPointOnCueStick(const sf::Vector2f& pos, const sf::Vector2f& cueBallPos) const {
+    if (!cue) {
+        return false;
+    }
+    sf::Vector2f dir = cue->getAimDirection();
+    float lenSq = dir.x * dir.x + dir.y * dir.y;
+    if (lenSq < 0.0001f) {
+        dir = sf::Vector2f(1.0f, 0.0f);
+    } else {
+        dir /= std::sqrt(lenSq);
     }
 
-    // Mouse kiri ditekan untuk memulai pengaturan power
-    else if (event.type == sf::Event::MouseButtonPressed) {
+    // Batang stik berada di belakang cue ball sejauh 27 px hingga 305 px
+    sf::Vector2f rel = pos - cueBallPos;
+    float proj = rel.x * dir.x + rel.y * dir.y;
+    if (proj > -20.0f || proj < -315.0f) {
+        return false;
+    }
 
-        if (event.mouseButton.button == sf::Mouse::Left) {
+    float perp = std::abs(rel.x * (-dir.y) + rel.y * dir.x);
+    return perp <= 18.0f;
+}
 
+void HumanController::handleEvent(const sf::Event& event, const sf::Vector2f& logicalMousePosition) {
+    if (event.type == sf::Event::MouseMoved) {
+        currentMousePosition = logicalMousePosition;
+
+        if (!isDragging || shotCommandReady || !cue || !table) {
+            return;
+        }
+
+        const Ball* cueBall = table->getBall(0);
+        if (!cueBall || cueBall->isPocketed()) {
+            return;
+        }
+
+        if (dragMode == DragMode::AIM_TABLE) {
+            sf::Vector2f dir = logicalMousePosition - cueBall->getPosition();
+            float lenSq = dir.x * dir.x + dir.y * dir.y;
+            if (lenSq > 1.0f) {
+                currentDirection = dir / std::sqrt(lenSq);
+                cue->setAimDirection(currentDirection);
+            }
+        } else if (dragMode == DragMode::AIM_STICK) {
+            // Penyetelan sudut halus dari belakang bola (arah berlawanan posisi mouse ke cue ball)
+            sf::Vector2f dir = cueBall->getPosition() - logicalMousePosition;
+            float lenSq = dir.x * dir.x + dir.y * dir.y;
+            if (lenSq > 1.0f) {
+                currentDirection = dir / std::sqrt(lenSq);
+                cue->setAimDirection(currentDirection);
+            }
+        } else if (dragMode == DragMode::POWER_BAR) {
+            // Arah dikunci selama power diatur; tarik ke bawah dari titik klik atau posisi bar
+            const float barTop = 245.0f;
+            const float barBottom = 515.0f;
+            const float barHeight = barBottom - barTop;
+
+            float clampedY = std::max(barTop, std::min(barBottom, logicalMousePosition.y));
+            float rawPercent = ((barBottom - clampedY) / barHeight) * 100.0f * dragSensitivity;
+            currentPower = std::max(0.0f, std::min(100.0f, rawPercent));
+            cue->setPower(currentPower);
+        }
+    } else if (event.type == sf::Event::MouseButtonPressed) {
+        if (event.mouseButton.button == sf::Mouse::Left && !shotCommandReady && cue && table) {
             float x = logicalMousePosition.x;
             float y = logicalMousePosition.y;
 
-            // Memeriksa apakah mouse berada di area power bar
-            if (x >= 1165.0f && x <= 1210.0f &&
-                y >= 245.0f && y <= 515.0f &&
-                !shotCommandReady) {
-
+            // 1. Cek area Power Gauge 15 bar di sisi kanan meja (x: 1160..1215, y: 245..515)
+            if (x >= 1160.0f && x <= 1215.0f && y >= 245.0f && y <= 515.0f) {
                 isDragging = true;
-                isSettingPower = true;
-
+                dragMode = DragMode::POWER_BAR;
                 dragStartPosition = logicalMousePosition;
                 currentMousePosition = logicalMousePosition;
 
-                // Menghitung power berdasarkan posisi pada power bar
                 const float barBottom = 515.0f;
+                const float barHeight = 270.0f;
+                float rawPercent = ((barBottom - y) / barHeight) * 100.0f * dragSensitivity;
+                currentPower = std::max(0.0f, std::min(100.0f, rawPercent));
+                cue->setPower(currentPower);
+                return;
+            }
 
-                currentPower = (barBottom - y) * dragSensitivity;
+            const Ball* cueBall = table->getBall(0);
+            if (!cueBall || cueBall->isPocketed()) {
+                return;
+            }
 
-                currentPower = std::max(0.0f,
-                             std::min(100.0f, currentPower));
+            // 2. Cek klik-tahan pada batang stik (fine-tune dari belakang bola)
+            if (isPointOnCueStick(logicalMousePosition, cueBall->getPosition())) {
+                isDragging = true;
+                dragMode = DragMode::AIM_STICK;
+                dragStartPosition = logicalMousePosition;
+                currentMousePosition = logicalMousePosition;
+                return;
+            }
 
-                if (cue) {
-                    cue->setPower(currentPower);
+            // 3. Cek klik-tahan di dalam area meja (bidik langsung ke titik kursor)
+            if (table->isInsidePlayableArea(logicalMousePosition)) {
+                isDragging = true;
+                dragMode = DragMode::AIM_TABLE;
+                dragStartPosition = logicalMousePosition;
+                currentMousePosition = logicalMousePosition;
+
+                sf::Vector2f dir = logicalMousePosition - cueBall->getPosition();
+                float lenSq = dir.x * dir.x + dir.y * dir.y;
+                if (lenSq > 1.0f) {
+                    currentDirection = dir / std::sqrt(lenSq);
+                    cue->setAimDirection(currentDirection);
                 }
             }
         }
-    }
-
-    // Mouse kiri dilepaskan untuk menghasilkan ShotCommand
-    else if (event.type == sf::Event::MouseButtonReleased) {
-
-        if (event.mouseButton.button == sf::Mouse::Left) {
-
-            if (isSettingPower && cue && currentPower > 0.0f) {
-
-                pendingShot = ShotCommand(
-                    cue->getAimDirection(),
-                    currentPower
-                );
-
+    } else if (event.type == sf::Event::MouseButtonReleased) {
+        if (event.mouseButton.button == sf::Mouse::Left && isDragging) {
+            if (dragMode == DragMode::POWER_BAR && cue && currentPower >= 2.0f) {
+                pendingShot = ShotCommand(cue->getAimDirection(), currentPower);
                 shotCommandReady = true;
+            } else if (dragMode == DragMode::POWER_BAR && cue) {
+                currentPower = 0.0f;
+                cue->setPower(0.0f);
             }
 
             isDragging = false;
-            isSettingPower = false;
+            dragMode = DragMode::NONE;
         }
-    }
-
-    // Tombol Space digunakan untuk membatalkan pengaturan power
-    else if (event.type == sf::Event::KeyPressed) {
-
+    } else if (event.type == sf::Event::KeyPressed) {
         if (event.key.code == sf::Keyboard::Space) {
-
-            if (isSettingPower || shotCommandReady) {
+            if (dragMode == DragMode::POWER_BAR || currentPower > 0.0f || shotCommandReady) {
                 cancelPendingInput();
             }
         }
     }
 }
 
-// Memperbarui kondisi input pemain setiap frame
 void HumanController::update(float deltaTime) {
-    // Belum memerlukan pembaruan tambahan pada tahap ini
     (void)deltaTime;
 }
 
-// Memeriksa apakah ShotCommand sudah tersedia
 bool HumanController::hasShotCommand() const {
     return shotCommandReady;
 }
 
-// Mengambil ShotCommand yang sudah dibuat
 ShotCommand HumanController::consumeShotCommand() {
-
     if (!shotCommandReady) {
         return ShotCommand();
     }
-
-    ShotCommand command = pendingShot;
-
+    ShotCommand cmd = pendingShot;
     shotCommandReady = false;
     pendingShot = ShotCommand();
-
     currentPower = 0.0f;
-
     if (cue) {
         cue->setPower(0.0f);
     }
-
-    return command;
+    return cmd;
 }
 
-// Membatalkan pengaturan power atau perintah tembakan
 void HumanController::cancelPendingInput() {
-
     isDragging = false;
-    isSettingPower = false;
+    dragMode = DragMode::NONE;
     shotCommandReady = false;
-
     currentPower = 0.0f;
-
     pendingShot = ShotCommand();
-
     if (cue) {
         cue->setPower(0.0f);
     }
 }
 
-// Mengatur atau mengganti objek Cue yang digunakan
 void HumanController::setCue(Cue* c) {
     cue = c;
 }
 
+void HumanController::setTable(const Table* t) {
+    table = t;
+}
+
+void HumanController::setSensitivity(float sensitivity) {
+    dragSensitivity = std::max(0.2f, std::min(3.0f, sensitivity));
+}
+
+bool HumanController::isSettingPower() const {
+    return isDragging && dragMode == DragMode::POWER_BAR;
+}
+
+float HumanController::getCurrentPower() const {
+    return currentPower;
+}

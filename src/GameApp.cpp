@@ -1,6 +1,6 @@
 /*
 Program: YouKnowBall
-Deskripsi: Implementasi siklus hidup aplikasi, penanganan event window, dan loop utama
+Deskripsi: Implementasi siklus hidup aplikasi, penanganan event window, pemetaan koordinat 16:9, dan loop utama
 Penulis: Kelompok 9 - DPBO
 */
 
@@ -9,35 +9,36 @@ Penulis: Kelompok 9 - DPBO
 #include <iostream>
 
 GameApp::GameApp()
-    : running(false),
-	humanController(&cue, &table){
+    : running(false) {
 }
 
 GameApp::~GameApp() = default;
 
 bool GameApp::initialize() {
-    // Pengaturan display awal: Windowed 1280x720 rasio 16:9
     currentSettings.displayMode = DisplayMode::WINDOWED;
     currentSettings.windowSize = sf::Vector2u(1280, 720);
 
-    sf::Uint32 style = sf::Style::Default;
     window.create(sf::VideoMode(currentSettings.windowSize.x, currentSettings.windowSize.y),
                   "YouKnowBall",
-                  style);
+                  sf::Style::Default);
     window.setFramerateLimit(60);
 
-    // Siapkan meja dengan rack awal 8-Ball
-    table.initialize(GameType::EIGHT_BALL);
+    // Siapkan sesi sandbox Minggu ke-11 (default 8-Ball)
+    MatchConfig initialConfig;
+    initialConfig.gameType = GameType::EIGHT_BALL;
+    initialConfig.opponentType = OpponentType::LOCAL_PLAYER;
+    initialConfig.playerNames = {{"Player 1", "Player 2"}};
+    initialConfig.timeLimitSeconds = 30;
+    initialConfig.unlimitedTime = true;
+    matchSession.startMatch(initialConfig);
 
-    // Buat ScreenManager dengan constructor injection Table & Cue
     try {
-        screenManager = std::unique_ptr<ScreenManager>(new ScreenManager(table, cue, humanController));
+        screenManager = std::unique_ptr<ScreenManager>(new ScreenManager(matchSession));
     } catch (const std::exception& e) {
         std::cerr << "GameApp::initialize gagal: " << e.what() << std::endl;
         return false;
     }
 
-    // Terapkan pengaturan display dan letterbox viewport
     applyDisplaySettings(currentSettings);
 
     running = true;
@@ -49,6 +50,10 @@ void GameApp::run() {
 
     while (running && window.isOpen()) {
         float deltaTime = frameClock.restart().asSeconds();
+        if (deltaTime > 0.05f) {
+            deltaTime = 0.05f;
+        }
+
         processEvents();
         update(deltaTime);
         if (running && window.isOpen()) {
@@ -59,6 +64,21 @@ void GameApp::run() {
     shutdown();
 }
 
+sf::Vector2f GameApp::mapEventToLogicalCoords(const sf::Event& event) const {
+    sf::Vector2i pixelPosition(0, 0);
+
+    if (event.type == sf::Event::MouseMoved) {
+        pixelPosition = sf::Vector2i(event.mouseMove.x, event.mouseMove.y);
+    } else if (event.type == sf::Event::MouseButtonPressed ||
+               event.type == sf::Event::MouseButtonReleased) {
+        pixelPosition = sf::Vector2i(event.mouseButton.x, event.mouseButton.y);
+    } else {
+        pixelPosition = sf::Mouse::getPosition(window);
+    }
+
+    return window.mapPixelToCoords(pixelPosition);
+}
+
 void GameApp::processEvents() {
     sf::Event event;
 
@@ -66,41 +86,11 @@ void GameApp::processEvents() {
         if (event.type == sf::Event::Closed) {
             running = false;
             window.close();
-        }
-        else if (event.type == sf::Event::Resized) {
+        } else if (event.type == sf::Event::Resized) {
             applyDisplaySettings(currentSettings);
-        }
-        else {
-            if (screenManager) {
-                sf::Vector2i pixelPosition(0, 0);
-
-                // Mengambil posisi mouse saat bergerak
-                if (event.type == sf::Event::MouseMoved) {
-                    pixelPosition = sf::Vector2i(
-                        event.mouseMove.x,
-                        event.mouseMove.y
-                    );
-                }
-                // Mengambil posisi mouse saat tombol ditekan atau dilepaskan
-                else if (event.type == sf::Event::MouseButtonPressed ||
-                         event.type == sf::Event::MouseButtonReleased) {
-                    pixelPosition = sf::Vector2i(
-                        event.mouseButton.x,
-                        event.mouseButton.y
-                    );
-                }
-                // Mengambil posisi mouse untuk event lainnya
-                else {
-                    pixelPosition = sf::Mouse::getPosition(window);
-                }
-
-                // Mengubah koordinat pixel menjadi koordinat logis game
-                sf::Vector2f logicalMousePosition =
-                    window.mapPixelToCoords(pixelPosition);
-
-                // Meneruskan event dan posisi mouse ke ScreenManager
-                screenManager->handleEvent(event, logicalMousePosition);
-            }
+        } else if (screenManager) {
+            sf::Vector2f logicalMousePosition = mapEventToLogicalCoords(event);
+            screenManager->handleEvent(event, logicalMousePosition);
         }
     }
 }
@@ -112,7 +102,6 @@ void GameApp::update(float deltaTime) {
 }
 
 void GameApp::render() {
-    // Bersihkan layar dengan latar gelap Modern Pool Club
     window.clear(sf::Color(16, 25, 21));
 
     if (screenManager) {
