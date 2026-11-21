@@ -290,55 +290,107 @@ namespace RenderHelpers {
         drawTaperedSegment(268.0f, 274.0f, 4.8f, 4.8f, sf::Color(20, 20, 20));
     }
 
-    void drawHeaderHUD(sf::RenderTarget& target, const MatchSession& session,
-                       const sf::Font& fontBold, const sf::Font& fontRegular) {
-        sf::RectangleShape bar(sf::Vector2f(960.0f, 56.0f));
-        bar.setPosition(160.0f, 42.0f);
-        bar.setFillColor(sf::Color(16, 23, 20, 235));
-        bar.setOutlineThickness(1.0f);
-        bar.setOutlineColor(sf::Color(42, 58, 50));
-        target.draw(bar);
+    const sf::Color INK(240, 232, 215);
+    const sf::Color MUTED(168, 191, 182);
+    const sf::Color ICE(118, 203, 229);
+    const sf::Color PANEL(18, 31, 26);
 
-        sf::Text title;
-        title.setFont(fontBold);
-        title.setString("YouKnowBall");
-        title.setCharacterSize(22);
-        title.setFillColor(sf::Color(240, 232, 215));
-        title.setPosition(185.0f, 54.0f);
-        target.draw(title);
+    void fillRect(sf::RenderTarget& target, sf::FloatRect rect, sf::Color color) {
+        sf::RectangleShape shape({rect.width, rect.height});
+        shape.setPosition(rect.left, rect.top);
+        shape.setFillColor(color);
+        target.draw(shape);
+    }
 
-        sf::RectangleShape badge(sf::Vector2f(86.0f, 30.0f));
-        badge.setPosition(345.0f, 55.0f);
-        badge.setFillColor(sf::Color(18, 32, 38));
-        badge.setOutlineThickness(1.5f);
-        badge.setOutlineColor(sf::Color(118, 203, 229));
-        target.draw(badge);
-
-        GameType mode = session.getConfig().gameType;
-        sf::Text badgeText;
-        badgeText.setFont(fontBold);
-        badgeText.setCharacterSize(13);
-        badgeText.setString(mode == GameType::EIGHT_BALL ? "8-BALL" : "9-BALL");
-        badgeText.setFillColor(sf::Color(118, 203, 229));
-
-        sf::FloatRect bBounds = badgeText.getLocalBounds();
-        badgeText.setOrigin(bBounds.left + bBounds.width * 0.5f, bBounds.top + bBounds.height * 0.5f);
-        badgeText.setPosition(388.0f, 70.0f);
-        target.draw(badgeText);
-
-        // Indikator mode responsif di pojok kanan atas HUD
-        sf::Text modeInfo;
-        modeInfo.setFont(fontRegular);
-        if (mode == GameType::EIGHT_BALL) {
-            modeInfo.setString("8-Ball (Tekan 9 untuk 9-Ball)");
-        } else {
-            modeInfo.setString("9-Ball (Tekan 8 untuk 8-Ball)");
+    void label(sf::RenderTarget& target, const sf::Font& font, const sf::String& value,
+               unsigned size, float x, float y, sf::Color color = INK, bool centered = false,
+               float maxWidth = 0.0f) {
+        sf::Text text(value, font, size);
+        auto bounds = text.getLocalBounds();
+        while (maxWidth > 0 && bounds.width > maxWidth && size > 12) {
+            text.setCharacterSize(--size);
+            bounds = text.getLocalBounds();
         }
-        modeInfo.setCharacterSize(13);
-        modeInfo.setFillColor(sf::Color(158, 181, 173));
-        sf::FloatRect mBounds = modeInfo.getLocalBounds();
-        modeInfo.setPosition(1100.0f - mBounds.width, 60.0f);
-        target.draw(modeInfo);
+        if (centered) text.setOrigin(bounds.left + bounds.width * 0.5f, 0);
+        text.setPosition(x, y);
+        text.setFillColor(color);
+        target.draw(text);
+    }
+
+    const char* modeName(GameType mode) {
+        return mode == GameType::EIGHT_BALL ? "8-Ball" : "9-Ball";
+    }
+
+    sf::String utf8(const std::string& value) {
+        return sf::String::fromUtf8(value.begin(), value.end());
+    }
+
+    void drawHeaderHUD(sf::RenderTarget& target, const MatchSession& session,
+                       const sf::Font& bold, const sf::Font& regular,
+                       const std::array<sf::Texture, 16>& textures) {
+        const auto& table = session.getTable();
+        const auto& config = session.getConfig();
+        const bool eight = config.gameType == GameType::EIGHT_BALL;
+        for (int index = 0; index < 2; ++index) {
+            const float x = index == 0 ? 208.0f : 762.0f;
+            const auto& player = session.getPlayer(index);
+            const bool active = index == session.getActivePlayerIndex();
+            fillRect(target, {x, 14, 310, 83}, PANEL);
+            fillRect(target, {x, 14, 310, 2}, active ? ICE : sf::Color(75, 100, 87));
+            label(target, bold, utf8(player.getName()), 23, x + 14, 20, INK, false, 221);
+            if (active) label(target, regular, "Giliran", 16, x + 250, 26, ICE);
+            if (!eight) {
+                label(target, regular, "Bola masuk: " + std::to_string(player.getPocketedCount()),
+                      17, x + 14, 57, MUTED);
+                continue;
+            }
+            const auto group = player.getBallGroup();
+            if (group == BallGroup::NONE) {
+                label(target, regular, "Belum ditentukan", 17, x + 14, 56, MUTED);
+                continue;
+            }
+            const bool solid = group == BallGroup::SOLID;
+            label(target, regular, solid ? "Polos" : "Garis", 16, x + 14, 57, MUTED);
+            const int first = solid ? 1 : 9;
+            for (int num = first; num < first + 7; ++num) {
+                const auto* ball = table.getBall(num);
+                if (ball && !ball->isPocketed()) {
+                    drawBallSprite(target, textures[num], {x + 75 + 29.0f * (num-first), 70}, 23);
+                }
+            }
+        }
+        label(target, bold, modeName(config.gameType), 22, 640, 14, INK, true);
+        if (!eight) {
+            for (int num = 1; num <= 9; ++num) {
+                const auto* ball = table.getBall(num);
+                if (ball && !ball->isPocketed()) {
+                    label(target, regular, "Target", 15, 604, 46, MUTED, true);
+                    drawBallSprite(target, textures[num], {640, 58}, 27);
+                    break;
+                }
+            }
+        } else {
+            label(target, regular, "YouKnowBall", 16, 640, 49, MUTED, true);
+        }
+        const std::string time = config.unlimitedTime ? "Tanpa batas" :
+            "Batas: " + std::to_string(config.timeLimitSeconds) + " detik";
+        label(target, regular, time, 14, 640, 77, MUTED, true);
+    }
+
+    void drawPocketTray(sf::RenderTarget& target, const MatchSession& session, const sf::Font& font,
+                        const std::array<sf::Texture, 16>& textures) {
+        fillRect(target, {35, 151, 50, 457}, sf::Color(65, 36, 21));
+        fillRect(target, {39, 178, 42, 426}, sf::Color(11, 15, 13));
+        label(target, font, "Masuk", 14, 60, 152, INK, true);
+        int count = 0;
+        const int last = session.getConfig().gameType == GameType::EIGHT_BALL ? 15 : 9;
+        for (int num = 1; num <= last; ++num) {
+            const auto* ball = session.getTable().getBall(num);
+            if (ball && ball->isPocketed()) {
+                drawBallSprite(target, textures[num], {60, 198 + 27.0f * count++}, 23);
+            }
+        }
+        if (count == 0) fillRect(target, {53, 196, 14, 2}, sf::Color(112, 138, 126));
     }
 
     void drawPowerBar(sf::RenderTarget& target, const Cue& cue, const sf::Font& fontBold) {
@@ -531,7 +583,8 @@ void ScreenManager::render(sf::RenderTarget& target) {
         RenderHelpers::drawCueStick(target, matchSession.getTable(), matchSession.getCue());
     }
 
-    RenderHelpers::drawHeaderHUD(target, matchSession, fontBold, fontRegular);
+    RenderHelpers::drawHeaderHUD(target, matchSession, fontBold, fontRegular, ballTextures);
+    RenderHelpers::drawPocketTray(target, matchSession, fontBold, ballTextures);
     RenderHelpers::drawPowerBar(target, matchSession.getCue(), fontBold);
 }
 
