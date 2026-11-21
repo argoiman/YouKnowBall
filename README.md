@@ -39,6 +39,8 @@ PATH="$SFML_ROOT/bin:$PATH" ./build/playable/YouKnowBall.exe
 
 Pilih 8-Ball atau 9-Ball di menu, isi nama kedua pemain, lalu tekan **Mulai**. Klik dan tahan di meja untuk membidik. Atur power di bar kanan, lalu lepas untuk memukul. Space membatalkan power.
 
+Untuk build playtest, tambahkan `-DYKB_DEBUG` pada perintah kompilasi. Saat gameplay, `F1` membuka overlay, `R` mengulang sesi, dan `8` atau `9` mengganti mode. Di 8-Ball, `F2` mengisi kelompok uji saat overlay terbuka. Pintasan ini tidak aktif pada build biasa.
+
 Pilihan waktu tersimpan di sesi, tetapi hitung mundur belum aktif. Kelompok bola 8-Ball menunggu `GameRules`. Bot Easy belum bisa memulai pertandingan. Lihat [kontrak pocket dan cara uji](docs/Pocket_Minggu12.md) untuk integrasi berikutnya.
 
 ## Daftar Isi

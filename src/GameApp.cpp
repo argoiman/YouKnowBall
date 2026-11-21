@@ -22,6 +22,9 @@ bool GameApp::initialize() {
                   "YouKnowBall",
                   sf::Style::Default);
     window.setFramerateLimit(60);
+#ifdef YKB_DEBUG
+    window.setKeyRepeatEnabled(false);
+#endif
 
 
     try {

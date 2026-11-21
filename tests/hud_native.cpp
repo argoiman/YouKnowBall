@@ -25,11 +25,13 @@ int main() {
     };
     const auto blank = capture("hud_8_initial");
     auto& table = const_cast<Table&>(session.getTable()); // Fixture visual, bukan alur aturan.
+    auto& player = const_cast<Player&>(session.getPlayer(0));
+    player.setBallGroup(BallGroup::SOLID);
+    const_cast<Player&>(session.getPlayer(1)).setBallGroup(BallGroup::STRIPE);
+    const auto assigned = capture("hud_8_assigned");
     table.getBall(0)->setPocketed(true);
     table.getBall(15)->setPocketed(true);
     table.getBall(3)->setPocketed(true);
-    auto& player = const_cast<Player&>(session.getPlayer(0));
-    player.setBallGroup(BallGroup::SOLID);
     const auto filled = capture("hud_8_pocketed");
     const auto white = [](sf::Color c) { return c.r > 195 && c.g > 195 && c.b > 190; };
     auto bright = [&](const sf::Image& im, unsigned x, unsigned y) {
@@ -38,6 +40,14 @@ int main() {
             for (unsigned dy = 0; dy < 22; ++dy) count += white(im.getPixel(x + dx, y + dy));
         return count;
     };
+    auto icon = [](const sf::Image& im, unsigned x, unsigned y) {
+        return im.getPixel(x, y) != sf::Color(18, 31, 26);
+    };
+    for (unsigned i = 0; i < 7; ++i) {
+        if (!icon(assigned, 283 + 29 * i, 70) || !icon(assigned, 837 + 29 * i, 70)) return 1;
+    }
+    if (icon(blank, 457, 70) || icon(blank, 1011, 70) ||
+        icon(filled, 341, 70) || icon(filled, 1011, 70)) return 1;
     if (bright(blank, 49, 187) != 0 || bright(filled, 49, 187) < 12 ||
         bright(filled, 49, 214) < 12 || bright(filled, 49, 241) != 0 ||
         bright(filled, 49, 187) >= bright(filled, 49, 214)) {
@@ -46,13 +56,25 @@ int main() {
     }
     table.respotBall(3);
     const auto respot = capture("hud_8_respot");
-    if (bright(respot, 49, 187) != bright(filled, 49, 214) || bright(respot, 49, 214) != 0) return 1;
+    if (bright(respot, 49, 187) != bright(filled, 49, 214) || bright(respot, 49, 214) != 0 ||
+        !icon(respot, 341, 70) || icon(respot, 1011, 70)) return 1;
     session.setGameMode(GameType::NINE_BALL);
     const auto first = capture("hud_9_initial");
     table.getBall(1)->setPocketed(true);
     table.getBall(2)->setPocketed(true);
-    const auto next = capture("hud_9_target_3");
-    if (first.getPixel(630, 58) == next.getPixel(630, 58) || bright(next, 49, 214) < 12) return 1;
+    const auto next = capture("hud_9_pocketed");
+    table.respotBall(2);
+    const auto nineRespot = capture("hud_9_respot");
+    for (unsigned i = 0; i < 9; ++i) {
+        const auto x = 536 + 26 * i;
+        const sf::Color bg(16, 25, 21);
+        if (first.getPixel(x, 58) == bg || (next.getPixel(x, 58) == bg) != (i < 2) ||
+            (nineRespot.getPixel(x, 58) == bg) != (i == 0)) {
+            std::cerr << "FAIL ikon bersama 9-Ball tidak mengikuti pocket dan respot\n";
+            return 1;
+        }
+    }
+    if (bright(next, 49, 214) < 12) return 1;
     window.close();
-    std::cout << "PASS native HUD: tray urut tanpa scratch, respot, kelompok 8-Ball dan target 9-Ball\n";
+    std::cout << "PASS HUD native: 7 ikon per kelompok, 9 ikon bersama, pocket/respot, tray tanpa scratch\n";
 }

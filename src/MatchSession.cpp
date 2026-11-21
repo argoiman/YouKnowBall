@@ -35,6 +35,8 @@ bool MatchSession::startMatch(const MatchConfig& cfg) {
     remainingShotTime = static_cast<float>(config.timeLimitSeconds);
     activeDuration = 0.0f;
     isResultSaved = false;
+    previousStateBeforePause = MatchState::AIMING;
+    shotStartState = ShotStartState();
     lastShotResult = ShotResult();
     state = MatchState::AIMING;
     return true;
@@ -264,3 +266,13 @@ std::vector<PocketEntry> MatchSession::takePocketEntries() {
 bool MatchSession::isSettingPower() const {
     return state == MatchState::POWER_SETTING;
 }
+
+#ifdef YKB_DEBUG
+void MatchSession::applyDebugGroups() {
+    // Fixture tampilan; penetapan kelompok pertandingan tetap milik GameRules.
+    if (config.gameType != GameType::EIGHT_BALL || state != MatchState::AIMING ||
+        players[0].getBallGroup() != BallGroup::NONE || players[1].getBallGroup() != BallGroup::NONE) return;
+    players[0].setBallGroup(BallGroup::SOLID);
+    players[1].setBallGroup(BallGroup::STRIPE);
+}
+#endif

@@ -4,7 +4,7 @@
 
 `PhysicsEngine` menandai bola masuk setelah pusat bola melewati garis mulut dengan ruang yang cukup di antara jaw. `ShotResult` tetap berisi nomor object ball tanpa duplikasi, `cueBallPocketed` untuk scratch, kontak pertama, dan fakta cushion. Pantulan jaw termasuk kontak cushion. `getLastShotResult()` tetap memberi hasil pukulan yang selesai. Evaluasi aturan tidak membaca animasi.
 
-`MatchSession::takePocketEntries()` menguras antrean visual: nomor bola, ID pocket, posisi tangkap dan arah terakhir. `ScreenManager` menggunakan event ini untuk animasi 0,24 detik. Menguras antrean tidak mengubah `ShotResult`, dan animasi tidak menghalangi selesainya simulasi. Respons scratch Minggu 11 tetap berlaku sampai Argo menggantinya dengan alur aturan. Satya dapat memakai titik tengah mulut untuk bidikan ke pocket; pusat rongga tidak lagi sama dengan titik bukaan.
+`MatchSession::takePocketEntries()` menguras antrean visual: nomor bola, ID pocket, posisi tangkap dan arah terakhir. `ScreenManager` menggunakan event ini untuk animasi 0,20 detik. Bibir dan jaw digambar di depan bola yang sedang masuk. Menguras antrean tidak mengubah `ShotResult`, dan animasi tidak menghalangi selesainya simulasi. Respons scratch Minggu 11 tetap berlaku sampai Argo menggantinya dengan alur aturan. Satya dapat memakai titik tengah mulut untuk bidikan ke pocket; pusat rongga tidak lagi sama dengan titik bukaan.
 
 ## Uji regresi
 

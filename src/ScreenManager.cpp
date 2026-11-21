@@ -79,8 +79,13 @@ namespace RenderHelpers {
         for (const auto& edge : table.getCushions()) {
             const auto offset = -edge.inward * 6.0f;
             const bool lit = edge.inward.x > 0 || edge.inward.y > 0;
-            drawQuad(target, edge.start, edge.end, edge.end + offset, edge.start + offset,
-                     lit ? COLOR_CUSHION_TOP : COLOR_CUSHION_BOTTOM);
+            const auto face = lit ? COLOR_CUSHION_TOP : COLOR_CUSHION_BOTTOM;
+            const sf::Color shoulder = lit ? sf::Color(39, 105, 74) : sf::Color(29, 87, 61);
+            const sf::Vertex strip[] = {
+                {edge.start, face}, {edge.start + offset, shoulder},
+                {edge.end, face}, {edge.end + offset, shoulder}
+            };
+            target.draw(strip, 4, sf::TriangleStrip);
         }
     }
 
@@ -143,7 +148,11 @@ namespace RenderHelpers {
         }
     }
 
-    constexpr float POCKET_ANIMATION_TIME = 0.24f;
+#if defined(YKB_DEBUG) && defined(YKB_TEST_POCKET_MS)
+    constexpr float POCKET_ANIMATION_TIME = YKB_TEST_POCKET_MS / 1000.0f;
+#else
+    constexpr float POCKET_ANIMATION_TIME = 0.20f;
+#endif
 
     void drawPockets(sf::RenderTarget& target, const std::vector<PocketData>& pockets) {
         for (const auto& p : pockets) {
@@ -151,17 +160,28 @@ namespace RenderHelpers {
             const auto a = p.mouthA + depth;
             const auto b = p.mouthB + depth;
             const auto halfSpan = (p.mouthB - p.mouthA) * 0.5f;
-            sf::CircleShape hole(1.0f, 40);
-            hole.setOrigin(1.0f, 1.0f);
-            hole.setScale(std::sqrt(TableGeometry::dot(halfSpan, halfSpan)), 19.0f);
-            hole.setRotation(std::atan2(halfSpan.y, halfSpan.x) * 180.0f / 3.14159265f);
-            hole.setPosition(p.centerPosition);
-            hole.setFillColor(COLOR_POCKET_HOLE);
-            target.draw(hole);
-            drawQuad(target, p.mouthA, p.mouthB, b, a, COLOR_POCKET_HOLE);
-            const auto lip = p.outward * 5.0f;
-            drawQuad(target, p.mouthA, p.mouthB, p.mouthB + lip, p.mouthA + lip, COLOR_POCKET_PLATE);
-            drawThickLine(target, p.mouthA, p.mouthB, 1.0f, sf::Color(74, 99, 77));
+            constexpr int segments = 40;
+            sf::Vertex well[segments + 2];
+            well[0] = {p.centerPosition + p.outward * 3.0f, sf::Color(3, 6, 5)};
+            for (int i = 0; i <= segments; ++i) {
+                const float angle = 6.2831853f * i / segments;
+                well[i + 1] = {p.centerPosition + halfSpan * std::cos(angle) + depth * std::sin(angle),
+                               COLOR_POCKET_PLATE};
+            }
+            target.draw(well, segments + 2, sf::TriangleFan);
+            const sf::Vertex throat[] = {
+                {p.mouthA, sf::Color(29, 43, 35)}, {a, COLOR_POCKET_HOLE},
+                {p.mouthB, sf::Color(29, 43, 35)}, {b, COLOR_POCKET_HOLE}
+            };
+            target.draw(throat, 4, sf::TriangleStrip);
+        }
+    }
+
+    void drawPocketLips(sf::RenderTarget& target, const std::vector<PocketData>& pockets) {
+        for (const auto& p : pockets) {
+            const auto inner = p.outward * 2.5f;
+            drawQuad(target, p.mouthA, p.mouthB, p.mouthB + inner, p.mouthA + inner, sf::Color(36, 62, 48));
+            drawThickLine(target, p.mouthA, p.mouthB, 1.0f, sf::Color(73, 104, 84));
         }
     }
 
@@ -396,11 +416,7 @@ namespace RenderHelpers {
             fillRect(target, {x, 14, 310, 2}, active ? ICE : sf::Color(75, 100, 87));
             label(target, bold, utf8(player.getName()), 23, x + 14, 20, INK, false, 221);
             if (active) label(target, regular, "Giliran", 16, x + 250, 26, ICE);
-            if (!eight) {
-                label(target, regular, "Bola masuk: " + std::to_string(player.getPocketedCount()),
-                      17, x + 14, 57, MUTED);
-                continue;
-            }
+            if (!eight) continue;
             const auto group = player.getBallGroup();
             if (group == BallGroup::NONE) {
                 label(target, regular, "Belum ditentukan", 17, x + 14, 56, MUTED);
@@ -418,14 +434,15 @@ namespace RenderHelpers {
         }
         label(target, bold, modeName(config.gameType), 22, 640, 14, INK, true);
         if (!eight) {
+            bool anyRemaining = false;
             for (int num = 1; num <= 9; ++num) {
                 const auto* ball = table.getBall(num);
                 if (ball && !ball->isPocketed()) {
-                    label(target, regular, "Target", 15, 604, 46, MUTED, true);
-                    drawBallSprite(target, textures[num], {640, 58}, 27);
-                    break;
+                    drawBallSprite(target, textures[num], {536 + 26.0f * (num - 1), 58}, 23);
+                    anyRemaining = true;
                 }
             }
+            if (!anyRemaining) label(target, regular, "Tidak ada bola tersisa", 16, 640, 46, MUTED, true);
         } else {
             label(target, regular, "YouKnowBall", 16, 640, 49, MUTED, true);
         }
@@ -589,6 +606,9 @@ void ScreenManager::handleEvent(const sf::Event& event, const sf::Vector2f& logi
     );
 
     if (currentScreen == ScreenType::GAME) {
+#ifdef YKB_DEBUG
+        if (event.type == sf::Event::KeyPressed && handleDebugKey(event.key.code)) return;
+#endif
         matchSession.handleInputEvent(event, logicalMousePosition);
     } else if (currentScreen == ScreenType::MAIN_MENU || currentScreen == ScreenType::MATCH_SETUP) {
         handleMenuEvent(event, logicalMousePosition);
@@ -604,6 +624,34 @@ void ScreenManager::beginSetup(GameType mode) {
     previewTable.resetBalls(mode);
     setScreen(ScreenType::MATCH_SETUP);
 }
+
+#ifdef YKB_DEBUG
+bool ScreenManager::handleDebugKey(sf::Keyboard::Key key) {
+    switch (key) {
+        case sf::Keyboard::F1: debugOverlay = !debugOverlay; return true;
+        case sf::Keyboard::F2:
+            if (debugOverlay) matchSession.applyDebugGroups();
+            return true;
+        case sf::Keyboard::R: matchSession.restartMatch(); break;
+        case sf::Keyboard::Num8:
+        case sf::Keyboard::Numpad8: matchSession.setGameMode(GameType::EIGHT_BALL); break;
+        case sf::Keyboard::Num9:
+        case sf::Keyboard::Numpad9: matchSession.setGameMode(GameType::NINE_BALL); break;
+        default: return false;
+    }
+    pocketAnimations.clear();
+    return true;
+}
+
+void ScreenManager::drawDebugOverlay(sf::RenderTarget& target) const {
+    using namespace RenderHelpers;
+    fillRect(target, {160, 672, 960, 36}, PANEL);
+    const bool eight = matchSession.getConfig().gameType == GameType::EIGHT_BALL;
+    label(target, fontBold, "Debug", 17, 174, 679, ICE);
+    label(target, fontRegular, eight ? "F1 Tutup   R Reset   8 / 9 Ganti mode   F2 Uji kelompok" :
+          "F1 Tutup   R Reset   8 / 9 Ganti mode", 16, 242, 680, INK);
+}
+#endif
 
 void ScreenManager::activateControl(int id) {
     using namespace RenderHelpers;
@@ -781,19 +829,22 @@ void ScreenManager::render(sf::RenderTarget& target) {
     RenderHelpers::drawTableMarkings(target);
     RenderHelpers::drawDiamonds(target);
     RenderHelpers::drawPockets(target, matchSession.getTable().getPockets());
-    RenderHelpers::drawCushions(target, matchSession.getTable());
     for (const auto& animation : pocketAnimations) {
         const auto& entry = animation.entry;
         if (entry.ballNumber < 0 || entry.ballNumber >= 16) continue;
         const float t = animation.elapsed / RenderHelpers::POCKET_ANIMATION_TIME;
         const auto& pocket = matchSession.getTable().getPockets().at(entry.pocketID);
-        // Lanjutkan arah masuk, tidak menarik bola dari atas kain meja.
-        const auto travel = entry.direction * 7.0f + pocket.outward * 10.0f;
-        const auto shade = static_cast<sf::Uint8>(255.0f - 108.0f * t);
-        const auto alpha = static_cast<sf::Uint8>(255.0f * (1.0f - t * t));
-        RenderHelpers::drawBallSprite(target, ballTextures[entry.ballNumber], entry.position + travel * t,
-            TableGeometry::BALL_DIAMETER * (1.0f - 0.62f * t), sf::Color(shade, shade, shade, alpha));
+        // Bola meneruskan arah masuk sebelum tenggelam di balik bibir dan jaw.
+        const float travel = t * (2.0f - t);
+        const float sink = std::max(0.0f, (t - 0.20f) / 0.80f);
+        const auto center = entry.position + (entry.direction * 5.0f + pocket.outward * 15.0f) * travel;
+        const auto shade = static_cast<sf::Uint8>(255.0f - 165.0f * sink);
+        const auto alpha = static_cast<sf::Uint8>(255.0f * (1.0f - sink * sink));
+        RenderHelpers::drawBallSprite(target, ballTextures[entry.ballNumber], center,
+            TableGeometry::BALL_DIAMETER * (1.0f - 0.62f * sink), sf::Color(shade, shade, shade, alpha));
     }
+    RenderHelpers::drawPocketLips(target, matchSession.getTable().getPockets());
+    RenderHelpers::drawCushions(target, matchSession.getTable());
     RenderHelpers::drawBalls(target, matchSession.getTable().getBalls(), ballTextures);
 
     if (matchSession.getState() == MatchState::AIMING ||
@@ -805,6 +856,9 @@ void ScreenManager::render(sf::RenderTarget& target) {
     RenderHelpers::drawHeaderHUD(target, matchSession, fontBold, fontRegular, ballTextures);
     RenderHelpers::drawPocketTray(target, matchSession, fontBold, ballTextures);
     RenderHelpers::drawPowerBar(target, matchSession.getCue(), fontBold);
+#ifdef YKB_DEBUG
+    if (debugOverlay) drawDebugOverlay(target);
+#endif
 }
 
 void ScreenManager::setViewport(const sf::FloatRect& viewport) {

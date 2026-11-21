@@ -43,6 +43,11 @@ private:
     void activateControl(int control);
     void drawMenu(sf::RenderTarget& target);
     void drawSetup(sf::RenderTarget& target);
+#ifdef YKB_DEBUG
+    bool debugOverlay = false;
+    bool handleDebugKey(sf::Keyboard::Key key);
+    void drawDebugOverlay(sf::RenderTarget& target) const;
+#endif
 
 public:
     explicit ScreenManager(MatchSession& session);

@@ -34,6 +34,9 @@ int main() {
     };
     for (int i = 0; i < 8; ++i) if (!frame()) return 1;
     if (!save("pocket_8ball_initial")) return 1;
+#ifdef YKB_DEBUG
+    const auto initial = capture.copyToImage();
+#endif
     event(sf::Event::MouseButtonPressed, 640, 140);
     event(sf::Event::MouseButtonReleased, 640, 140);
     event(sf::Event::MouseButtonPressed, 1188, 398);
@@ -53,7 +56,68 @@ int main() {
             if (++elapsed > 18) break;
         }
     }
-    window.close();
     if (!approach || elapsed <= 18 || session.getState() != MatchState::AIMING) return 1;
     std::cout << "PASS native SFML 1280x720: aim, power, approach, scratch, recovery, sequence\n";
+
+    // Posisi awal dikendalikan fixture, lintasan dan event tetap dari simulasi asli.
+    auto& table = const_cast<Table&>(session.getTable());
+    for (int id = 0; id < 6; ++id) {
+        session.restartMatch();
+        screen.setScreen(ScreenType::GAME);
+        const auto& pocket = table.getPockets().at(id);
+        const auto mouth = TableGeometry::mouthCenter(pocket);
+        auto& balls = table.getBalls();
+        balls.clear();
+        balls.emplace_back(0, mouth - pocket.outward * 89.0f, 15.0f);
+        balls.emplace_back(3, mouth - pocket.outward * 47.0f, 15.0f);
+        session.submitShot(ShotCommand(pocket.outward, 34.0f));
+        bool captured = false;
+        int age = 0;
+        for (int i = 0; i < 150; ++i) {
+            if (!frame()) return 1;
+            if (!balls[1].isPocketed()) continue;
+            if (age == 0) {
+                if (TableGeometry::dot(balls[1].getPosition() - mouth, pocket.outward) <= 0 ||
+                    !save("sink_" + std::to_string(id) + "_0")) return 1;
+            }
+            if (age == 5 && !save("sink_" + std::to_string(id) + "_5")) return 1;
+            if (age == 20) {
+                captured = save("sink_" + std::to_string(id) + "_20");
+                break;
+            }
+            ++age;
+        }
+        if (!captured || session.getLastShotResult().pocketedBallNumbers != std::vector<int>{3}) {
+            std::cerr << "FAIL pocket " << id << '\n';
+            return 1;
+        }
+    }
+    std::cout << "PASS enam pocket native: satu pot, tiga frame per pocket\n";
+#ifdef YKB_DEBUG
+    session.restartMatch();
+    screen.setScreen(ScreenType::GAME);
+    session.submitShot(ShotCommand({1, -1}, 45.0f));
+    for (int i = 0; i < 160 && !session.getLastShotResult().cueBallPocketed; ++i) {
+        if (!frame()) return 1;
+    }
+    if (!session.getLastShotResult().cueBallPocketed || !save("sink_reset_before")) return 1;
+    sf::Event reset{};
+    reset.type = sf::Event::KeyPressed;
+    reset.key.code = sf::Keyboard::R;
+    screen.handleEvent(reset, {});
+    for (int i = 0; i < 4; ++i) if (!frame()) return 1;
+    if (!save("sink_reset_after")) return 1;
+    const auto after = capture.copyToImage();
+    for (unsigned y = 104; y < 160; ++y) {
+        for (unsigned x = 610; x < 670; ++x) {
+            if (initial.getPixel(x, y) != after.getPixel(x, y)) {
+                std::cerr << "FAIL animasi pocket tertinggal setelah reset\n";
+                return 1;
+            }
+        }
+    }
+    if (session.getLastShotResult().cueBallPocketed || session.getPlayer(0).getFoulCount() != 0) return 1;
+    std::cout << "PASS reset saat animasi aktif: piksel sama dengan rack awal, hasil dan foul bersih\n";
+#endif
+    window.close();
 }
