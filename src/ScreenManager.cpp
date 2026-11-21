@@ -294,6 +294,19 @@ namespace RenderHelpers {
     const sf::Color MUTED(168, 191, 182);
     const sf::Color ICE(118, 203, 229);
     const sf::Color PANEL(18, 31, 26);
+    const sf::Color CONTROL(29, 49, 40);
+    const sf::Color CONTROL_EDGE(107, 137, 124);
+    constexpr int LOCAL = 0, BOT = 1, NAME1 = 2, NAME2 = 3;
+    constexpr int FIRST_TIMER = 4, BACK = 8, START = 9;
+    constexpr int TIME_OPTIONS[] = {0, 15, 30, 60};
+    const sf::FloatRect MODE_BUTTONS[] = {{148, 316, 368, 68}, {148, 401, 368, 68}};
+    const sf::FloatRect SETUP_CONTROLS[] = {
+        {148, 186, 241, 52}, {403, 186, 250, 52},
+        {148, 300, 241, 49}, {403, 300, 250, 49},
+        {148, 410, 139, 48}, {298, 410, 112, 48},
+        {421, 410, 112, 48}, {544, 410, 109, 48},
+        {148, 592, 160, 50}, {433, 592, 220, 50}
+    };
 
     void fillRect(sf::RenderTarget& target, sf::FloatRect rect, sf::Color color) {
         sf::RectangleShape shape({rect.width, rect.height});
@@ -323,6 +336,50 @@ namespace RenderHelpers {
 
     sf::String utf8(const std::string& value) {
         return sf::String::fromUtf8(value.begin(), value.end());
+    }
+
+    std::string trimmedName(const sf::String& value) {
+        auto space = [](sf::Uint32 c) {
+            return c == 32 || c == 0xA0 || (c >= 0x2000 && c <= 0x200A) || c == 0x202F || c == 0x3000;
+        };
+        std::size_t first = 0, last = value.getSize();
+        while (first < last && space(value[first])) ++first;
+        while (last > first && space(value[last - 1])) --last;
+        const auto encoded = value.substring(first, last - first).toUtf8();
+        return std::string(encoded.begin(), encoded.end());
+    }
+
+    void control(sf::RenderTarget& target, const sf::Font& font, sf::FloatRect rect,
+                 const sf::String& title, sf::Vector2i mouse, bool focused, bool pressed,
+                 bool selected = false, bool primary = false, bool enabled = true,
+                 bool alignLeft = false, bool placeholder = false) {
+        const bool hovered = enabled && rect.contains(float(mouse.x), float(mouse.y));
+        const auto edge = focused || selected ? ICE : CONTROL_EDGE;
+        fillRect(target, rect, edge);
+        const float border = focused ? 3.0f : 1.0f;
+        rect.left += border;
+        rect.top += border;
+        rect.width -= 2 * border;
+        rect.height -= 2 * border;
+        sf::Color interior = CONTROL;
+        if (!enabled) interior = PANEL;
+        else if (primary) interior = pressed ? sf::Color(142, 212, 231) : hovered ? sf::Color(179, 232, 244) : ICE;
+        else if (pressed) interior = sf::Color(48, 77, 66);
+        else if (selected || hovered) interior = sf::Color(41, 65, 55);
+        fillRect(target, rect, interior);
+        const auto ink = !enabled || placeholder ? MUTED : primary ? sf::Color(16, 29, 25) : INK;
+        label(target, font, title, 21, alignLeft ? rect.left + 12 : rect.left + rect.width * 0.5f,
+              rect.top + (rect.height - 29.0f) * 0.5f, ink, !alignLeft, rect.width - 24);
+    }
+
+    void drawRackPreview(sf::RenderTarget& target, const Table& table, sf::Vector2f apex,
+                         float scale, const std::array<sf::Texture, 16>& textures) {
+        const sf::Vector2f foot{TableGeometry::FOOT_SPOT_X, TableGeometry::FOOT_SPOT_Y};
+        for (const auto& ball : table.getBalls()) {
+            if (ball.getNumber() == 0) continue;
+            drawBallSprite(target, textures[ball.getNumber()], apex + (ball.getPosition() - foot) * scale,
+                           ball.getRadius() * 2 * scale);
+        }
     }
 
     void drawHeaderHUD(sf::RenderTarget& target, const MatchSession& session,
@@ -373,7 +430,7 @@ namespace RenderHelpers {
             label(target, regular, "YouKnowBall", 16, 640, 49, MUTED, true);
         }
         const std::string time = config.unlimitedTime ? "Tanpa batas" :
-            "Batas: " + std::to_string(config.timeLimitSeconds) + " detik";
+            "Setelan: " + std::to_string(config.timeLimitSeconds) + " detik";
         label(target, regular, time, 14, 640, 77, MUTED, true);
     }
 
@@ -471,7 +528,7 @@ namespace RenderHelpers {
 
 ScreenManager::ScreenManager(MatchSession& session)
     : matchSession(session),
-      currentScreen(ScreenType::GAME),
+      currentScreen(ScreenType::MAIN_MENU),
       previousScreen(ScreenType::MAIN_MENU),
       mousePosition(0, 0),
       currentViewport(0.0f, 0.0f, 1.0f, 1.0f),
@@ -516,6 +573,9 @@ ScreenManager::ScreenManager(MatchSession& session)
 void ScreenManager::setScreen(ScreenType screen) {
     previousScreen = currentScreen;
     currentScreen = screen;
+    focusedControl = 0;
+    pressedControl = -1;
+    pocketAnimations.clear();
 }
 
 ScreenType ScreenManager::getCurrentScreen() const {
@@ -529,13 +589,169 @@ void ScreenManager::handleEvent(const sf::Event& event, const sf::Vector2f& logi
     );
 
     if (currentScreen == ScreenType::GAME) {
-        if (event.type == sf::Event::KeyPressed &&
-            (event.key.code == sf::Keyboard::Num8 || event.key.code == sf::Keyboard::Num9 ||
-             event.key.code == sf::Keyboard::R)) {
-            pocketAnimations.clear();
-        }
         matchSession.handleInputEvent(event, logicalMousePosition);
+    } else if (currentScreen == ScreenType::MAIN_MENU || currentScreen == ScreenType::MATCH_SETUP) {
+        handleMenuEvent(event, logicalMousePosition);
     }
+}
+
+void ScreenManager::beginSetup(GameType mode) {
+    setupConfig = MatchConfig();
+    setupConfig.gameType = mode;
+    setupConfig.timeLimitSeconds = 60;
+    setupNames = {};
+    setupError.clear();
+    previewTable.resetBalls(mode);
+    setScreen(ScreenType::MATCH_SETUP);
+}
+
+void ScreenManager::activateControl(int id) {
+    using namespace RenderHelpers;
+    if (currentScreen == ScreenType::MAIN_MENU) {
+        beginSetup(id == 0 ? GameType::EIGHT_BALL : GameType::NINE_BALL);
+        return;
+    }
+    if (id == LOCAL || id == BOT) {
+        setupConfig.opponentType = id == LOCAL ? OpponentType::LOCAL_PLAYER : OpponentType::BOT;
+        if (id == BOT) setupConfig.playerNames[1] = "Bot Easy";
+        setupError.clear();
+    } else if (id >= FIRST_TIMER && id < BACK) {
+        setupConfig.timeLimitSeconds = TIME_OPTIONS[id - FIRST_TIMER];
+        setupConfig.unlimitedTime = setupConfig.timeLimitSeconds == 0;
+    } else if (id == BACK) {
+        setScreen(ScreenType::MAIN_MENU);
+    } else if (id == START) {
+        if (setupConfig.opponentType == OpponentType::BOT) return;
+        for (int i = 0; i < 2; ++i) {
+            setupConfig.playerNames[i] = trimmedName(setupNames[i]);
+            if (setupConfig.playerNames[i].empty()) {
+                setupError = i == 0 ? "Isi nama pemain 1." : "Isi nama pemain 2.";
+                focusedControl = NAME1 + i;
+                return;
+            }
+        }
+        if (matchSession.startMatch(setupConfig)) setScreen(ScreenType::GAME);
+        else setupError = "Pertandingan tidak dapat dimulai.";
+    }
+}
+
+void ScreenManager::handleMenuEvent(const sf::Event& event, sf::Vector2f mouse) {
+    using namespace RenderHelpers;
+    const bool menu = currentScreen == ScreenType::MAIN_MENU;
+    const bool bot = !menu && setupConfig.opponentType == OpponentType::BOT;
+    const int count = menu ? 2 : START + 1;
+    auto enabled = [bot](int id) { return !bot || (id != NAME2 && id != START); };
+    const auto* bounds = menu ? MODE_BUTTONS : SETUP_CONTROLS;
+    if (event.type == sf::Event::LostFocus) pressedControl = -1;
+    if ((event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased) &&
+        event.mouseButton.button == sf::Mouse::Left) {
+        int hit = -1;
+        for (int i = 0; i < count; ++i) {
+            if (enabled(i) && bounds[i].contains(mouse)) { hit = i; break; }
+        }
+        if (event.type == sf::Event::MouseButtonPressed) {
+            pressedControl = hit;
+            focusedControl = hit;
+        } else {
+            const bool activate = hit >= 0 && hit == pressedControl;
+            pressedControl = -1;
+            if (activate) activateControl(hit);
+        }
+    } else if (event.type == sf::Event::KeyPressed) {
+        const auto key = event.key.code;
+        if (key == sf::Keyboard::Escape && !menu) {
+            setScreen(ScreenType::MAIN_MENU);
+        } else if (key == sf::Keyboard::Tab) {
+            const int step = event.key.shift ? -1 : 1;
+            do {
+                focusedControl = focusedControl < 0 ? (step > 0 ? 0 : count - 1) :
+                    (focusedControl + step + count) % count;
+            } while (!enabled(focusedControl));
+        } else if (focusedControl >= 0 && enabled(focusedControl)) {
+            const bool field = !menu && (focusedControl == NAME1 || focusedControl == NAME2);
+            if (key == sf::Keyboard::Return && field) {
+                focusedControl = focusedControl == NAME1 && !bot ? NAME2 : FIRST_TIMER;
+            } else if (key == sf::Keyboard::Return || (key == sf::Keyboard::Space && !field)) {
+                activateControl(focusedControl);
+            }
+        }
+    } else if (event.type == sf::Event::TextEntered && !menu &&
+               (focusedControl == NAME1 || focusedControl == NAME2) && enabled(focusedControl)) {
+        auto& name = setupNames[focusedControl - NAME1];
+        const auto c = event.text.unicode;
+        if (c == 8 && !name.isEmpty()) name.erase(name.getSize() - 1, 1);
+        else if (c >= 32 && (c < 127 || c >= 160) && c <= 0x10FFFF &&
+                 (c < 0xD800 || c > 0xDFFF) && fontRegular.getGlyph(c, 21, false).advance > 0 &&
+                 name.getSize() < 18) name += sf::String(c);
+        setupError.clear();
+    }
+}
+
+void ScreenManager::drawMenu(sf::RenderTarget& target) {
+    using namespace RenderHelpers;
+    // Kayu, kain, dan bola asli menjadi ilustrasi menu.
+    fillRect(target, {643, 109, 637, 502}, COLOR_WOOD_OUTER);
+    fillRect(target, {657, 122, 623, 476}, COLOR_WOOD_RAIL);
+    fillRect(target, {684, 148, 596, 424}, COLOR_FELT);
+    fillRect(target, {678, 148, 6, 424}, COLOR_CUSHION_TOP);
+    const auto& balls = previewTable;
+    drawRackPreview(target, balls, {958, 346}, 1.72f, ballTextures);
+    drawBallSprite(target, ballTextures[0], {799, 346}, 52);
+    label(target, fontBold, "YouKnowBall", 68, 144, 167);
+    label(target, fontRegular, "Biliar 2D", 24, 150, 251, MUTED);
+    control(target, fontBold, MODE_BUTTONS[0], "Main 8-Ball", mousePosition,
+            focusedControl == 0, pressedControl == 0, false, true);
+    control(target, fontBold, MODE_BUTTONS[1], "Main 9-Ball", mousePosition,
+            focusedControl == 1, pressedControl == 1);
+}
+
+void ScreenManager::drawSetup(sf::RenderTarget& target) {
+    using namespace RenderHelpers;
+    const bool bot = setupConfig.opponentType == OpponentType::BOT;
+    const bool eight = setupConfig.gameType == GameType::EIGHT_BALL;
+    label(target, fontBold, "Pengaturan pertandingan", 42, 148, 56);
+    label(target, fontBold, modeName(setupConfig.gameType), 27, 150, 113, ICE);
+    label(target, fontRegular, "Lawan", 20, 148, 153, INK);
+    auto drawControl = [&](int id, const sf::String& text, bool selected = false, bool primary = false,
+                           bool enabled = true, bool field = false, bool placeholder = false) {
+        control(target, field ? fontRegular : fontBold, SETUP_CONTROLS[id], text, mousePosition,
+                focusedControl == id, pressedControl == id, selected, primary, enabled, field, placeholder);
+    };
+    drawControl(LOCAL, bot ? "Pemain Lokal" : "> Pemain Lokal", !bot);
+    drawControl(BOT, bot ? "> Bot Easy" : "Bot Easy", bot);
+    label(target, fontRegular, "Nama pemain 1", 20, 148, 264);
+    label(target, fontRegular, bot ? "Lawan" : "Nama pemain 2", 20, 403, 264);
+    drawControl(NAME1, setupNames[0].isEmpty() && focusedControl != NAME1 ? sf::String("Isi nama") : setupNames[0],
+                false, false, true, true, setupNames[0].isEmpty());
+    drawControl(NAME2, bot ? sf::String("Bot Easy") : setupNames[1].isEmpty() && focusedControl != NAME2 ?
+                sf::String("Isi nama") : setupNames[1], false, false, !bot, true, setupNames[1].isEmpty());
+    label(target, fontRegular, "Batas waktu per pukulan", 20, 148, 375);
+    for (int i = 0; i < 4; ++i) {
+        const int seconds = TIME_OPTIONS[i];
+        const bool selected = seconds == 0 ? setupConfig.unlimitedTime :
+            !setupConfig.unlimitedTime && setupConfig.timeLimitSeconds == seconds;
+        const auto text = seconds == 0 ? std::string("Tanpa batas") : std::to_string(seconds) + " detik";
+        drawControl(FIRST_TIMER + i, selected ? "> " + text : text, selected);
+    }
+    if (bot || !setupError.isEmpty()) {
+        label(target, fontRegular, bot ? sf::String("Bot Easy belum bisa dimainkan.") : setupError,
+              20, 148, 492, INK);
+    }
+    if (!setupConfig.unlimitedTime) {
+        label(target, fontRegular, "Hitung mundur belum aktif.", 17, 148, 527, MUTED);
+    }
+    drawControl(BACK, "Kembali");
+    drawControl(START, "Mulai", false, true, !bot);
+
+    fillRect(target, {729, 144, 405, 498}, PANEL);
+    fillRect(target, {729, 144, 405, 5}, COLOR_WOOD_RAIL);
+    label(target, fontBold, eight ? "Susunan 8-Ball" : "Susunan 9-Ball", 27, 758, 173);
+    fillRect(target, {758, 229, 347, 242}, COLOR_WOOD_RAIL);
+    fillRect(target, {771, 242, 321, 216}, COLOR_FELT);
+    drawRackPreview(target, previewTable, {861, 350}, 1.51f, ballTextures);
+    label(target, fontRegular, "Klik dan tahan di meja untuk membidik.", 18, 758, 494, INK);
+    label(target, fontRegular, "Atur power di bar kanan, lalu lepas.", 18, 758, 523, INK);
+    label(target, fontRegular, "Space membatalkan power.", 18, 758, 552, MUTED);
 }
 
 void ScreenManager::update(float deltaTime) {
@@ -556,6 +772,9 @@ void ScreenManager::render(sf::RenderTarget& target) {
     sf::View view(sf::FloatRect(0.0f, 0.0f, 1280.0f, 720.0f));
     view.setViewport(currentViewport);
     target.setView(view);
+
+    if (currentScreen == ScreenType::MAIN_MENU) { drawMenu(target); return; }
+    if (currentScreen == ScreenType::MATCH_SETUP) { drawSetup(target); return; }
 
     RenderHelpers::drawTableFrame(target);
     RenderHelpers::drawFeltSurface(target);
@@ -593,7 +812,7 @@ void ScreenManager::setViewport(const sf::FloatRect& viewport) {
 }
 
 void ScreenManager::openMatchSetup() {
-    setScreen(ScreenType::MATCH_SETUP);
+    beginSetup(setupConfig.gameType);
 }
 
 void ScreenManager::openSettings() {

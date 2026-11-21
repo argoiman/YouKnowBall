@@ -18,6 +18,8 @@ MatchSession::MatchSession()
 }
 
 bool MatchSession::startMatch(const MatchConfig& cfg) {
+    // Belum ada pengendali Bot Easy; jangan menggantikannya dengan pemain manusia.
+    if (cfg.opponentType != OpponentType::LOCAL_PLAYER) return false;
     config = cfg;
     players[0] = Player(cfg.playerNames[0].empty() ? "Player 1" : cfg.playerNames[0]);
     players[1] = Player(cfg.playerNames[1].empty() ? "Player 2" : cfg.playerNames[1]);
@@ -39,22 +41,6 @@ bool MatchSession::startMatch(const MatchConfig& cfg) {
 }
 
 void MatchSession::handleInputEvent(const sf::Event& event, const sf::Vector2f& logicalMousePosition) {
-    // Shortcut testing Minggu ke-11 sesuai PPT Slide 4: [8], [9], [R]
-    if (event.type == sf::Event::KeyPressed) {
-        if (event.key.code == sf::Keyboard::Num8) {
-            setGameMode(GameType::EIGHT_BALL);
-            return;
-        }
-        if (event.key.code == sf::Keyboard::Num9) {
-            setGameMode(GameType::NINE_BALL);
-            return;
-        }
-        if (event.key.code == sf::Keyboard::R) {
-            restartMatch();
-            return;
-        }
-    }
-
     if (state != MatchState::AIMING && state != MatchState::POWER_SETTING) {
         return;
     }

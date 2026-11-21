@@ -7,6 +7,7 @@ int main() {
     MatchSession session;
     session.startMatch(MatchConfig());
     ScreenManager screen(session);
+    screen.setScreen(ScreenType::GAME);
     sf::RenderWindow window(sf::VideoMode(1280, 720), "YouKnowBall - uji pocket", sf::Style::Titlebar);
     window.setFramerateLimit(60);
     sf::Texture capture;
