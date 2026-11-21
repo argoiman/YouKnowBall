@@ -25,6 +25,12 @@ private:
     sf::Font fontRegular;
     bool fontsLoaded;
 
+    struct PocketAnimation {
+        PocketEntry entry;
+        float elapsed;
+    };
+    std::vector<PocketAnimation> pocketAnimations;
+
 public:
     explicit ScreenManager(MatchSession& session);
 

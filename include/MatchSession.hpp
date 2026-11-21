@@ -67,6 +67,7 @@ public:
     const Cue& getCue() const;
     const Player& getPlayer(int index) const;
     const ShotResult& getLastShotResult() const;
+    std::vector<PocketEntry> takePocketEntries();
     bool isSettingPower() const;
 };
 

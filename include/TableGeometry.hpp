@@ -9,6 +9,7 @@ Penulis: Kelompok 9 - DPBO
 
 #include <SFML/Graphics/Rect.hpp>
 #include <SFML/System/Vector2.hpp>
+#include "PocketData.hpp"
 
 namespace TableGeometry {
     // Area bermain meja biliar (playingArea)
@@ -22,6 +23,24 @@ namespace TableGeometry {
     constexpr float BALL_DIAMETER = 2.0f * BALL_RADIUS;
     constexpr float CAPTURE_RADIUS = 23.0f;
     constexpr float RAIL_THICKNESS = 32.0f;
+    constexpr float CORNER_CUT = 42.0f;
+    constexpr float SIDE_HALF_MOUTH = 31.0f;
+    constexpr float JAW_DEPTH = 19.0f;
+    constexpr float DROP_DEPTH = 2.0f;
+
+    struct CushionSegment {
+        sf::Vector2f start;
+        sf::Vector2f end;
+        sf::Vector2f inward;
+    };
+
+    inline sf::Vector2f mouthCenter(const PocketData& pocket) {
+        return (pocket.mouthA + pocket.mouthB) * 0.5f;
+    }
+
+    inline float dot(const sf::Vector2f& a, const sf::Vector2f& b) {
+        return a.x * b.x + a.y * b.y;
+    }
 
     // Titik spot meja
     constexpr float HEAD_SPOT_X = PLAYING_AREA_X + PLAYING_AREA_WIDTH * 0.25f; // 400.0f

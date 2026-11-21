@@ -20,6 +20,7 @@ PhysicsEngine::PhysicsEngine()
 
 void PhysicsEngine::beginShot() {
     currentResult = ShotResult();
+    pocketEntries.clear();
     firstContactRecorded = false;
     breakCushionTouched.fill(false);
 }
@@ -82,16 +83,14 @@ void PhysicsEngine::update(Table& table, float deltaTime) {
             resolveBallCollisions(table);
         }
 
-        // 4. Deteksi bola masuk pocket
+        // Koreksi tumbukan antarbola juga dapat mendorong bola ke cushion.
+        resolveCushionCollisions(table);
         detectPocketedBalls(table);
     }
 }
 
 void PhysicsEngine::resolveCushionCollisions(Table& table) {
-    const float left = TableGeometry::PLAYING_AREA_X;
-    const float right = left + TableGeometry::PLAYING_AREA_WIDTH;
-    const float top = TableGeometry::PLAYING_AREA_Y;
-    const float bottom = top + TableGeometry::PLAYING_AREA_HEIGHT;
+    using TableGeometry::dot;
     const float cushionRestitution = 0.84f;
 
     for (auto& ball : table.getBalls()) {
@@ -104,38 +103,32 @@ void PhysicsEngine::resolveCushionCollisions(Table& table) {
         const float r = ball.getRadius();
         bool hitCushion = false;
 
-        if (pos.x - r < left) {
-            pos.x = left + r;
-            if (vel.x < 0.0f) {
-                vel.x = -vel.x * cushionRestitution;
-                hitCushion = true;
+        for (const auto& segment : table.getCushions()) {
+            const auto edge = segment.end - segment.start;
+            const float u = dot(pos - segment.start, edge) / dot(edge, edge);
+            sf::Vector2f normal = segment.inward;
+            float distance;
+            if (u >= 0.0f && u <= 1.0f) {
+                distance = dot(pos - segment.start, normal);
+                if (distance <= -r || distance >= r) continue;
+            } else {
+                const auto offset = pos - (u < 0.0f ? segment.start : segment.end);
+                const float squared = dot(offset, offset);
+                if (squared >= r * r) continue;
+                distance = std::sqrt(squared);
+                if (distance > 0.0001f) normal = offset / distance;
             }
-        } else if (pos.x + r > right) {
-            pos.x = right - r;
-            if (vel.x > 0.0f) {
-                vel.x = -vel.x * cushionRestitution;
-                hitCushion = true;
-            }
-        }
-
-        if (pos.y - r < top) {
-            pos.y = top + r;
-            if (vel.y < 0.0f) {
-                vel.y = -vel.y * cushionRestitution;
-                hitCushion = true;
-            }
-        } else if (pos.y + r > bottom) {
-            pos.y = bottom - r;
-            if (vel.y > 0.0f) {
-                vel.y = -vel.y * cushionRestitution;
+            pos += normal * (r - distance);
+            const float approaching = dot(vel, normal);
+            if (approaching < 0.0f) {
+                vel -= normal * ((1.0f + cushionRestitution) * approaching);
                 hitCushion = true;
             }
         }
 
+        ball.setPosition(pos);
+        ball.setVelocity(vel);
         if (hitCushion) {
-            ball.setPosition(pos);
-            ball.setVelocity(vel);
-
             if (firstContactRecorded) {
                 currentResult.cushionAfterFirstContact = true;
             }
@@ -218,6 +211,7 @@ void PhysicsEngine::resolveBallCollisions(Table& table) {
 }
 
 void PhysicsEngine::detectPocketedBalls(Table& table) {
+    using namespace TableGeometry;
     const std::vector<PocketData>& pockets = table.getPockets();
 
     for (auto& ball : table.getBalls()) {
@@ -227,11 +221,20 @@ void PhysicsEngine::detectPocketedBalls(Table& table) {
 
         const sf::Vector2f pos = ball.getPosition();
         for (const auto& pocket : pockets) {
-            float dx = pos.x - pocket.centerPosition.x;
-            float dy = pos.y - pocket.centerPosition.y;
-            float distSq = dx * dx + dy * dy;
-
-            if (distSq <= pocket.captureRadius * pocket.captureRadius) {
+            const auto span = pocket.mouthB - pocket.mouthA;
+            const float width = std::sqrt(dot(span, span));
+            const float across = dot(pos - pocket.mouthA, span) / width;
+            const float depth = dot(pos - pocket.mouthA, pocket.outward);
+            const float radius = ball.getRadius();
+            const float outwardSpeed = dot(ball.getVelocity(), pocket.outward);
+            // Gesekan dapat menghentikan bola tepat setelah pusatnya melewati bibir.
+            const float dropDepth = ball.isMoving() ? DROP_DEPTH : 0.01f;
+            if (depth >= dropDepth && depth <= JAW_DEPTH && outwardSpeed >= 0.0f &&
+                across >= radius - 0.01f && across <= width - radius + 0.01f) {
+                auto direction = ball.getVelocity();
+                const float speed = std::sqrt(dot(direction, direction));
+                direction = speed > 0.01f ? direction / speed : pocket.outward;
+                pocketEntries.push_back({ball.getNumber(), pocket.pocketID, pos, direction});
                 ball.setPocketed(true);
                 ball.stop();
 
@@ -257,4 +260,10 @@ bool PhysicsEngine::areAllBallsStopped(const Table& table) const {
 
 ShotResult PhysicsEngine::getShotResult() const {
     return currentResult;
+}
+
+std::vector<PocketEntry> PhysicsEngine::takePocketEntries() {
+    std::vector<PocketEntry> entries;
+    entries.swap(pocketEntries);
+    return entries;
 }

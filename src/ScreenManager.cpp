@@ -64,25 +64,24 @@ namespace RenderHelpers {
         woodRail.setOutlineColor(COLOR_WOOD_INNER);
         target.draw(woodRail);
 
-        sf::RectangleShape topCushion(sf::Vector2f(TableGeometry::PLAYING_AREA_WIDTH, 6.0f));
-        topCushion.setPosition(TableGeometry::PLAYING_AREA_X, TableGeometry::PLAYING_AREA_Y - 6.0f);
-        topCushion.setFillColor(COLOR_CUSHION_TOP);
-        target.draw(topCushion);
+    }
 
-        sf::RectangleShape bottomCushion(sf::Vector2f(TableGeometry::PLAYING_AREA_WIDTH, 6.0f));
-        bottomCushion.setPosition(TableGeometry::PLAYING_AREA_X, TableGeometry::PLAYING_AREA_Y + TableGeometry::PLAYING_AREA_HEIGHT);
-        bottomCushion.setFillColor(COLOR_CUSHION_BOTTOM);
-        target.draw(bottomCushion);
+    void drawQuad(sf::RenderTarget& target, sf::Vector2f a, sf::Vector2f b,
+                  sf::Vector2f c, sf::Vector2f d, sf::Color color) {
+        sf::ConvexShape quad(4);
+        quad.setPoint(0, a); quad.setPoint(1, b);
+        quad.setPoint(2, c); quad.setPoint(3, d);
+        quad.setFillColor(color);
+        target.draw(quad);
+    }
 
-        sf::RectangleShape leftCushion(sf::Vector2f(6.0f, TableGeometry::PLAYING_AREA_HEIGHT));
-        leftCushion.setPosition(TableGeometry::PLAYING_AREA_X - 6.0f, TableGeometry::PLAYING_AREA_Y);
-        leftCushion.setFillColor(COLOR_CUSHION_TOP);
-        target.draw(leftCushion);
-
-        sf::RectangleShape rightCushion(sf::Vector2f(6.0f, TableGeometry::PLAYING_AREA_HEIGHT));
-        rightCushion.setPosition(TableGeometry::PLAYING_AREA_X + TableGeometry::PLAYING_AREA_WIDTH, TableGeometry::PLAYING_AREA_Y);
-        rightCushion.setFillColor(COLOR_CUSHION_BOTTOM);
-        target.draw(rightCushion);
+    void drawCushions(sf::RenderTarget& target, const Table& table) {
+        for (const auto& edge : table.getCushions()) {
+            const auto offset = -edge.inward * 6.0f;
+            const bool lit = edge.inward.x > 0 || edge.inward.y > 0;
+            drawQuad(target, edge.start, edge.end, edge.end + offset, edge.start + offset,
+                     lit ? COLOR_CUSHION_TOP : COLOR_CUSHION_BOTTOM);
+        }
     }
 
     void drawFeltSurface(sf::RenderTarget& target) {
@@ -144,26 +143,37 @@ namespace RenderHelpers {
         }
     }
 
+    constexpr float POCKET_ANIMATION_TIME = 0.24f;
+
     void drawPockets(sf::RenderTarget& target, const std::vector<PocketData>& pockets) {
         for (const auto& p : pockets) {
-            sf::CircleShape plate(p.captureRadius + 2.0f);
-            plate.setOrigin(p.captureRadius + 2.0f, p.captureRadius + 2.0f);
-            plate.setPosition(p.centerPosition);
-            plate.setFillColor(COLOR_POCKET_PLATE);
-            target.draw(plate);
-
-            sf::CircleShape hole(p.captureRadius - 1.0f);
-            hole.setOrigin(p.captureRadius - 1.0f, p.captureRadius - 1.0f);
+            const auto depth = p.outward * TableGeometry::JAW_DEPTH;
+            const auto a = p.mouthA + depth;
+            const auto b = p.mouthB + depth;
+            const auto halfSpan = (p.mouthB - p.mouthA) * 0.5f;
+            sf::CircleShape hole(1.0f, 40);
+            hole.setOrigin(1.0f, 1.0f);
+            hole.setScale(std::sqrt(TableGeometry::dot(halfSpan, halfSpan)), 19.0f);
+            hole.setRotation(std::atan2(halfSpan.y, halfSpan.x) * 180.0f / 3.14159265f);
             hole.setPosition(p.centerPosition);
             hole.setFillColor(COLOR_POCKET_HOLE);
             target.draw(hole);
-
-            sf::CircleShape shadow(p.captureRadius - 7.0f);
-            shadow.setOrigin(p.captureRadius - 7.0f, p.captureRadius - 7.0f);
-            shadow.setPosition(p.centerPosition);
-            shadow.setFillColor(sf::Color(5, 7, 6));
-            target.draw(shadow);
+            drawQuad(target, p.mouthA, p.mouthB, b, a, COLOR_POCKET_HOLE);
+            const auto lip = p.outward * 5.0f;
+            drawQuad(target, p.mouthA, p.mouthB, p.mouthB + lip, p.mouthA + lip, COLOR_POCKET_PLATE);
+            drawThickLine(target, p.mouthA, p.mouthB, 1.0f, sf::Color(74, 99, 77));
         }
+    }
+
+    void drawBallSprite(sf::RenderTarget& target, const sf::Texture& texture, sf::Vector2f center,
+                        float diameter, sf::Color color = sf::Color::White) {
+        sf::Sprite sprite(texture);
+        sprite.setOrigin(64.0f, 64.0f);
+        const float scale = diameter / 112.0f;
+        sprite.setScale(scale, scale);
+        sprite.setPosition(center);
+        sprite.setColor(color);
+        target.draw(sprite);
     }
 
     void drawBalls(sf::RenderTarget& target, const std::vector<Ball>& balls,
@@ -173,12 +183,7 @@ namespace RenderHelpers {
             const int number = ball.getNumber();
             if (number < 0 || number >= 16) continue;
 
-            sf::Sprite sprite(textures[number]);
-            sprite.setOrigin(64.0f, 64.0f);
-            const float scale = ball.getRadius() * 2.0f / 112.0f;
-            sprite.setScale(scale, scale);
-            sprite.setPosition(ball.getPosition());
-            target.draw(sprite);
+            drawBallSprite(target, textures[number], ball.getPosition(), ball.getRadius() * 2.0f);
         }
     }
 
@@ -472,13 +477,26 @@ void ScreenManager::handleEvent(const sf::Event& event, const sf::Vector2f& logi
     );
 
     if (currentScreen == ScreenType::GAME) {
+        if (event.type == sf::Event::KeyPressed &&
+            (event.key.code == sf::Keyboard::Num8 || event.key.code == sf::Keyboard::Num9 ||
+             event.key.code == sf::Keyboard::R)) {
+            pocketAnimations.clear();
+        }
         matchSession.handleInputEvent(event, logicalMousePosition);
     }
 }
 
 void ScreenManager::update(float deltaTime) {
     if (currentScreen == ScreenType::GAME) {
+        for (auto& animation : pocketAnimations) animation.elapsed += deltaTime;
+        pocketAnimations.erase(std::remove_if(pocketAnimations.begin(), pocketAnimations.end(),
+            [](const PocketAnimation& animation) {
+                return animation.elapsed >= RenderHelpers::POCKET_ANIMATION_TIME;
+            }), pocketAnimations.end());
         matchSession.update(deltaTime);
+        for (const auto& entry : matchSession.takePocketEntries()) {
+            pocketAnimations.push_back({entry, 0.0f});
+        }
     }
 }
 
@@ -492,6 +510,19 @@ void ScreenManager::render(sf::RenderTarget& target) {
     RenderHelpers::drawTableMarkings(target);
     RenderHelpers::drawDiamonds(target);
     RenderHelpers::drawPockets(target, matchSession.getTable().getPockets());
+    RenderHelpers::drawCushions(target, matchSession.getTable());
+    for (const auto& animation : pocketAnimations) {
+        const auto& entry = animation.entry;
+        if (entry.ballNumber < 0 || entry.ballNumber >= 16) continue;
+        const float t = animation.elapsed / RenderHelpers::POCKET_ANIMATION_TIME;
+        const auto& pocket = matchSession.getTable().getPockets().at(entry.pocketID);
+        // Lanjutkan arah masuk, tidak menarik bola dari atas kain meja.
+        const auto travel = entry.direction * 7.0f + pocket.outward * 10.0f;
+        const auto shade = static_cast<sf::Uint8>(255.0f - 108.0f * t);
+        const auto alpha = static_cast<sf::Uint8>(255.0f * (1.0f - t * t));
+        RenderHelpers::drawBallSprite(target, ballTextures[entry.ballNumber], entry.position + travel * t,
+            TableGeometry::BALL_DIAMETER * (1.0f - 0.62f * t), sf::Color(shade, shade, shade, alpha));
+    }
     RenderHelpers::drawBalls(target, matchSession.getTable().getBalls(), ballTextures);
 
     if (matchSession.getState() == MatchState::AIMING ||

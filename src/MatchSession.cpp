@@ -271,6 +271,10 @@ const ShotResult& MatchSession::getLastShotResult() const {
     return lastShotResult;
 }
 
+std::vector<PocketEntry> MatchSession::takePocketEntries() {
+    return physics.takePocketEntries();
+}
+
 bool MatchSession::isSettingPower() const {
     return state == MatchState::POWER_SETTING;
 }
