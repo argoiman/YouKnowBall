@@ -53,7 +53,10 @@ enum class BallGroup {
 
 enum class FoulType {
     NONE,
-    SCRATCH
+    SCRATCH,
+    WRONG_BALL_FIRST,
+    NO_CUSHION,
+    POCKETED_8_EARLY
 };
 
 enum class SoundType {
