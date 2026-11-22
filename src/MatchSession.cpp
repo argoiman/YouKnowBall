@@ -18,6 +18,8 @@ MatchSession::MatchSession()
 }
 
 bool MatchSession::startMatch(const MatchConfig& cfg) {
+    // Belum ada pengendali Bot Easy; jangan menggantikannya dengan pemain manusia.
+    if (cfg.opponentType != OpponentType::LOCAL_PLAYER) return false;
     config = cfg;
     players[0] = Player(cfg.playerNames[0].empty() ? "Player 1" : cfg.playerNames[0]);
     players[1] = Player(cfg.playerNames[1].empty() ? "Player 2" : cfg.playerNames[1]);
@@ -33,28 +35,14 @@ bool MatchSession::startMatch(const MatchConfig& cfg) {
     remainingShotTime = static_cast<float>(config.timeLimitSeconds);
     activeDuration = 0.0f;
     isResultSaved = false;
+    previousStateBeforePause = MatchState::AIMING;
+    shotStartState = ShotStartState();
     lastShotResult = ShotResult();
     state = MatchState::AIMING;
     return true;
 }
 
 void MatchSession::handleInputEvent(const sf::Event& event, const sf::Vector2f& logicalMousePosition) {
-    // Shortcut testing Minggu ke-11 sesuai PPT Slide 4: [8], [9], [R]
-    if (event.type == sf::Event::KeyPressed) {
-        if (event.key.code == sf::Keyboard::Num8) {
-            setGameMode(GameType::EIGHT_BALL);
-            return;
-        }
-        if (event.key.code == sf::Keyboard::Num9) {
-            setGameMode(GameType::NINE_BALL);
-            return;
-        }
-        if (event.key.code == sf::Keyboard::R) {
-            restartMatch();
-            return;
-        }
-    }
-
     if (state != MatchState::AIMING && state != MatchState::POWER_SETTING) {
         return;
     }
@@ -271,6 +259,20 @@ const ShotResult& MatchSession::getLastShotResult() const {
     return lastShotResult;
 }
 
+std::vector<PocketEntry> MatchSession::takePocketEntries() {
+    return physics.takePocketEntries();
+}
+
 bool MatchSession::isSettingPower() const {
     return state == MatchState::POWER_SETTING;
 }
+
+#ifdef YKB_DEBUG
+void MatchSession::applyDebugGroups() {
+    // Fixture tampilan; penetapan kelompok pertandingan tetap milik GameRules.
+    if (config.gameType != GameType::EIGHT_BALL || state != MatchState::AIMING ||
+        players[0].getBallGroup() != BallGroup::NONE || players[1].getBallGroup() != BallGroup::NONE) return;
+    players[0].setBallGroup(BallGroup::SOLID);
+    players[1].setBallGroup(BallGroup::STRIPE);
+}
+#endif

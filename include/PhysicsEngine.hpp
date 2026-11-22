@@ -23,6 +23,7 @@ private:
     ShotResult currentResult;
     bool firstContactRecorded;
     std::array<bool, 16> breakCushionTouched;
+    std::vector<PocketEntry> pocketEntries;
 
 public:
     PhysicsEngine();
@@ -37,6 +38,7 @@ public:
 
     bool areAllBallsStopped(const Table& table) const;
     ShotResult getShotResult() const;
+    std::vector<PocketEntry> takePocketEntries();
 };
 
 #endif // PHYSICS_ENGINE_HPP

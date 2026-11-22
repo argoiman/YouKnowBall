@@ -25,6 +25,30 @@ private:
     sf::Font fontRegular;
     bool fontsLoaded;
 
+    struct PocketAnimation {
+        PocketEntry entry;
+        float elapsed;
+    };
+    std::vector<PocketAnimation> pocketAnimations;
+
+    MatchConfig setupConfig;
+    std::array<sf::String, 2> setupNames;
+    Table previewTable;
+    sf::String setupError;
+    int focusedControl = 0;
+    int pressedControl = -1;
+
+    void beginSetup(GameType mode);
+    void handleMenuEvent(const sf::Event& event, sf::Vector2f mouse);
+    void activateControl(int control);
+    void drawMenu(sf::RenderTarget& target);
+    void drawSetup(sf::RenderTarget& target);
+#ifdef YKB_DEBUG
+    bool debugOverlay = false;
+    bool handleDebugKey(sf::Keyboard::Key key);
+    void drawDebugOverlay(sf::RenderTarget& target) const;
+#endif
+
 public:
     explicit ScreenManager(MatchSession& session);
 

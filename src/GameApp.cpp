@@ -22,15 +22,10 @@ bool GameApp::initialize() {
                   "YouKnowBall",
                   sf::Style::Default);
     window.setFramerateLimit(60);
+#ifdef YKB_DEBUG
+    window.setKeyRepeatEnabled(false);
+#endif
 
-    // Siapkan sesi sandbox Minggu ke-11 (default 8-Ball)
-    MatchConfig initialConfig;
-    initialConfig.gameType = GameType::EIGHT_BALL;
-    initialConfig.opponentType = OpponentType::LOCAL_PLAYER;
-    initialConfig.playerNames = {{"Player 1", "Player 2"}};
-    initialConfig.timeLimitSeconds = 30;
-    initialConfig.unlimitedTime = true;
-    matchSession.startMatch(initialConfig);
 
     try {
         screenManager = std::unique_ptr<ScreenManager>(new ScreenManager(matchSession));

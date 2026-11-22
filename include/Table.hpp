@@ -14,12 +14,14 @@ Penulis: Kelompok 9 - DPBO
 #include "GameTypes.hpp"
 #include "PocketData.hpp"
 #include "Ball.hpp"
+#include "TableGeometry.hpp"
 
 class Table {
 private:
     sf::FloatRect playingArea;
     std::vector<Ball> balls;
     std::vector<PocketData> pockets;
+    std::vector<TableGeometry::CushionSegment> cushions;
 
 public:
     Table();
@@ -33,6 +35,7 @@ public:
     const std::vector<Ball>& getBalls() const;
 
     const std::vector<PocketData>& getPockets() const;
+    const std::vector<TableGeometry::CushionSegment>& getCushions() const;
 
     bool isInsidePlayableArea(const sf::Vector2f& position) const;
     bool canPlaceCueBall(const sf::Vector2f& position) const;

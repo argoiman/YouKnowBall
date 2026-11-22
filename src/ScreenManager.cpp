@@ -64,25 +64,29 @@ namespace RenderHelpers {
         woodRail.setOutlineColor(COLOR_WOOD_INNER);
         target.draw(woodRail);
 
-        sf::RectangleShape topCushion(sf::Vector2f(TableGeometry::PLAYING_AREA_WIDTH, 6.0f));
-        topCushion.setPosition(TableGeometry::PLAYING_AREA_X, TableGeometry::PLAYING_AREA_Y - 6.0f);
-        topCushion.setFillColor(COLOR_CUSHION_TOP);
-        target.draw(topCushion);
+    }
 
-        sf::RectangleShape bottomCushion(sf::Vector2f(TableGeometry::PLAYING_AREA_WIDTH, 6.0f));
-        bottomCushion.setPosition(TableGeometry::PLAYING_AREA_X, TableGeometry::PLAYING_AREA_Y + TableGeometry::PLAYING_AREA_HEIGHT);
-        bottomCushion.setFillColor(COLOR_CUSHION_BOTTOM);
-        target.draw(bottomCushion);
+    void drawQuad(sf::RenderTarget& target, sf::Vector2f a, sf::Vector2f b,
+                  sf::Vector2f c, sf::Vector2f d, sf::Color color) {
+        sf::ConvexShape quad(4);
+        quad.setPoint(0, a); quad.setPoint(1, b);
+        quad.setPoint(2, c); quad.setPoint(3, d);
+        quad.setFillColor(color);
+        target.draw(quad);
+    }
 
-        sf::RectangleShape leftCushion(sf::Vector2f(6.0f, TableGeometry::PLAYING_AREA_HEIGHT));
-        leftCushion.setPosition(TableGeometry::PLAYING_AREA_X - 6.0f, TableGeometry::PLAYING_AREA_Y);
-        leftCushion.setFillColor(COLOR_CUSHION_TOP);
-        target.draw(leftCushion);
-
-        sf::RectangleShape rightCushion(sf::Vector2f(6.0f, TableGeometry::PLAYING_AREA_HEIGHT));
-        rightCushion.setPosition(TableGeometry::PLAYING_AREA_X + TableGeometry::PLAYING_AREA_WIDTH, TableGeometry::PLAYING_AREA_Y);
-        rightCushion.setFillColor(COLOR_CUSHION_BOTTOM);
-        target.draw(rightCushion);
+    void drawCushions(sf::RenderTarget& target, const Table& table) {
+        for (const auto& edge : table.getCushions()) {
+            const auto offset = -edge.inward * 6.0f;
+            const bool lit = edge.inward.x > 0 || edge.inward.y > 0;
+            const auto face = lit ? COLOR_CUSHION_TOP : COLOR_CUSHION_BOTTOM;
+            const sf::Color shoulder = lit ? sf::Color(39, 105, 74) : sf::Color(29, 87, 61);
+            const sf::Vertex strip[] = {
+                {edge.start, face}, {edge.start + offset, shoulder},
+                {edge.end, face}, {edge.end + offset, shoulder}
+            };
+            target.draw(strip, 4, sf::TriangleStrip);
+        }
     }
 
     void drawFeltSurface(sf::RenderTarget& target) {
@@ -144,26 +148,52 @@ namespace RenderHelpers {
         }
     }
 
+#if defined(YKB_DEBUG) && defined(YKB_TEST_POCKET_MS)
+    constexpr float POCKET_ANIMATION_TIME = YKB_TEST_POCKET_MS / 1000.0f;
+#else
+    constexpr float POCKET_ANIMATION_TIME = 0.20f;
+#endif
+
     void drawPockets(sf::RenderTarget& target, const std::vector<PocketData>& pockets) {
         for (const auto& p : pockets) {
-            sf::CircleShape plate(p.captureRadius + 2.0f);
-            plate.setOrigin(p.captureRadius + 2.0f, p.captureRadius + 2.0f);
-            plate.setPosition(p.centerPosition);
-            plate.setFillColor(COLOR_POCKET_PLATE);
-            target.draw(plate);
-
-            sf::CircleShape hole(p.captureRadius - 1.0f);
-            hole.setOrigin(p.captureRadius - 1.0f, p.captureRadius - 1.0f);
-            hole.setPosition(p.centerPosition);
-            hole.setFillColor(COLOR_POCKET_HOLE);
-            target.draw(hole);
-
-            sf::CircleShape shadow(p.captureRadius - 7.0f);
-            shadow.setOrigin(p.captureRadius - 7.0f, p.captureRadius - 7.0f);
-            shadow.setPosition(p.centerPosition);
-            shadow.setFillColor(sf::Color(5, 7, 6));
-            target.draw(shadow);
+            const auto depth = p.outward * TableGeometry::JAW_DEPTH;
+            const auto a = p.mouthA + depth;
+            const auto b = p.mouthB + depth;
+            const auto halfSpan = (p.mouthB - p.mouthA) * 0.5f;
+            constexpr int segments = 40;
+            sf::Vertex well[segments + 2];
+            well[0] = {p.centerPosition + p.outward * 3.0f, sf::Color(3, 6, 5)};
+            for (int i = 0; i <= segments; ++i) {
+                const float angle = 6.2831853f * i / segments;
+                well[i + 1] = {p.centerPosition + halfSpan * std::cos(angle) + depth * std::sin(angle),
+                               COLOR_POCKET_PLATE};
+            }
+            target.draw(well, segments + 2, sf::TriangleFan);
+            const sf::Vertex throat[] = {
+                {p.mouthA, sf::Color(29, 43, 35)}, {a, COLOR_POCKET_HOLE},
+                {p.mouthB, sf::Color(29, 43, 35)}, {b, COLOR_POCKET_HOLE}
+            };
+            target.draw(throat, 4, sf::TriangleStrip);
         }
+    }
+
+    void drawPocketLips(sf::RenderTarget& target, const std::vector<PocketData>& pockets) {
+        for (const auto& p : pockets) {
+            const auto inner = p.outward * 2.5f;
+            drawQuad(target, p.mouthA, p.mouthB, p.mouthB + inner, p.mouthA + inner, sf::Color(36, 62, 48));
+            drawThickLine(target, p.mouthA, p.mouthB, 1.0f, sf::Color(73, 104, 84));
+        }
+    }
+
+    void drawBallSprite(sf::RenderTarget& target, const sf::Texture& texture, sf::Vector2f center,
+                        float diameter, sf::Color color = sf::Color::White) {
+        sf::Sprite sprite(texture);
+        sprite.setOrigin(64.0f, 64.0f);
+        const float scale = diameter / 112.0f;
+        sprite.setScale(scale, scale);
+        sprite.setPosition(center);
+        sprite.setColor(color);
+        target.draw(sprite);
     }
 
     void drawBalls(sf::RenderTarget& target, const std::vector<Ball>& balls,
@@ -173,12 +203,7 @@ namespace RenderHelpers {
             const int number = ball.getNumber();
             if (number < 0 || number >= 16) continue;
 
-            sf::Sprite sprite(textures[number]);
-            sprite.setOrigin(64.0f, 64.0f);
-            const float scale = ball.getRadius() * 2.0f / 112.0f;
-            sprite.setScale(scale, scale);
-            sprite.setPosition(ball.getPosition());
-            target.draw(sprite);
+            drawBallSprite(target, textures[number], ball.getPosition(), ball.getRadius() * 2.0f);
         }
     }
 
@@ -285,55 +310,161 @@ namespace RenderHelpers {
         drawTaperedSegment(268.0f, 274.0f, 4.8f, 4.8f, sf::Color(20, 20, 20));
     }
 
-    void drawHeaderHUD(sf::RenderTarget& target, const MatchSession& session,
-                       const sf::Font& fontBold, const sf::Font& fontRegular) {
-        sf::RectangleShape bar(sf::Vector2f(960.0f, 56.0f));
-        bar.setPosition(160.0f, 42.0f);
-        bar.setFillColor(sf::Color(16, 23, 20, 235));
-        bar.setOutlineThickness(1.0f);
-        bar.setOutlineColor(sf::Color(42, 58, 50));
-        target.draw(bar);
+    const sf::Color INK(240, 232, 215);
+    const sf::Color MUTED(168, 191, 182);
+    const sf::Color ICE(118, 203, 229);
+    const sf::Color PANEL(18, 31, 26);
+    const sf::Color CONTROL(29, 49, 40);
+    const sf::Color CONTROL_EDGE(107, 137, 124);
+    constexpr int LOCAL = 0, BOT = 1, NAME1 = 2, NAME2 = 3;
+    constexpr int FIRST_TIMER = 4, BACK = 8, START = 9;
+    constexpr int TIME_OPTIONS[] = {0, 15, 30, 60};
+    const sf::FloatRect MODE_BUTTONS[] = {{148, 316, 368, 68}, {148, 401, 368, 68}};
+    const sf::FloatRect SETUP_CONTROLS[] = {
+        {148, 186, 241, 52}, {403, 186, 250, 52},
+        {148, 300, 241, 49}, {403, 300, 250, 49},
+        {148, 410, 139, 48}, {298, 410, 112, 48},
+        {421, 410, 112, 48}, {544, 410, 109, 48},
+        {148, 592, 160, 50}, {433, 592, 220, 50}
+    };
 
-        sf::Text title;
-        title.setFont(fontBold);
-        title.setString("YouKnowBall");
-        title.setCharacterSize(22);
-        title.setFillColor(sf::Color(240, 232, 215));
-        title.setPosition(185.0f, 54.0f);
-        target.draw(title);
+    void fillRect(sf::RenderTarget& target, sf::FloatRect rect, sf::Color color) {
+        sf::RectangleShape shape({rect.width, rect.height});
+        shape.setPosition(rect.left, rect.top);
+        shape.setFillColor(color);
+        target.draw(shape);
+    }
 
-        sf::RectangleShape badge(sf::Vector2f(86.0f, 30.0f));
-        badge.setPosition(345.0f, 55.0f);
-        badge.setFillColor(sf::Color(18, 32, 38));
-        badge.setOutlineThickness(1.5f);
-        badge.setOutlineColor(sf::Color(118, 203, 229));
-        target.draw(badge);
-
-        GameType mode = session.getConfig().gameType;
-        sf::Text badgeText;
-        badgeText.setFont(fontBold);
-        badgeText.setCharacterSize(13);
-        badgeText.setString(mode == GameType::EIGHT_BALL ? "8-BALL" : "9-BALL");
-        badgeText.setFillColor(sf::Color(118, 203, 229));
-
-        sf::FloatRect bBounds = badgeText.getLocalBounds();
-        badgeText.setOrigin(bBounds.left + bBounds.width * 0.5f, bBounds.top + bBounds.height * 0.5f);
-        badgeText.setPosition(388.0f, 70.0f);
-        target.draw(badgeText);
-
-        // Indikator mode responsif di pojok kanan atas HUD
-        sf::Text modeInfo;
-        modeInfo.setFont(fontRegular);
-        if (mode == GameType::EIGHT_BALL) {
-            modeInfo.setString("8-Ball (Tekan 9 untuk 9-Ball)");
-        } else {
-            modeInfo.setString("9-Ball (Tekan 8 untuk 8-Ball)");
+    void label(sf::RenderTarget& target, const sf::Font& font, const sf::String& value,
+               unsigned size, float x, float y, sf::Color color = INK, bool centered = false,
+               float maxWidth = 0.0f) {
+        sf::Text text(value, font, size);
+        auto bounds = text.getLocalBounds();
+        while (maxWidth > 0 && bounds.width > maxWidth && size > 12) {
+            text.setCharacterSize(--size);
+            bounds = text.getLocalBounds();
         }
-        modeInfo.setCharacterSize(13);
-        modeInfo.setFillColor(sf::Color(158, 181, 173));
-        sf::FloatRect mBounds = modeInfo.getLocalBounds();
-        modeInfo.setPosition(1100.0f - mBounds.width, 60.0f);
-        target.draw(modeInfo);
+        if (centered) text.setOrigin(bounds.left + bounds.width * 0.5f, 0);
+        text.setPosition(x, y);
+        text.setFillColor(color);
+        target.draw(text);
+    }
+
+    const char* modeName(GameType mode) {
+        return mode == GameType::EIGHT_BALL ? "8-Ball" : "9-Ball";
+    }
+
+    sf::String utf8(const std::string& value) {
+        return sf::String::fromUtf8(value.begin(), value.end());
+    }
+
+    std::string trimmedName(const sf::String& value) {
+        auto space = [](sf::Uint32 c) {
+            return c == 32 || c == 0xA0 || (c >= 0x2000 && c <= 0x200A) || c == 0x202F || c == 0x3000;
+        };
+        std::size_t first = 0, last = value.getSize();
+        while (first < last && space(value[first])) ++first;
+        while (last > first && space(value[last - 1])) --last;
+        const auto encoded = value.substring(first, last - first).toUtf8();
+        return std::string(encoded.begin(), encoded.end());
+    }
+
+    void control(sf::RenderTarget& target, const sf::Font& font, sf::FloatRect rect,
+                 const sf::String& title, sf::Vector2i mouse, bool focused, bool pressed,
+                 bool selected = false, bool primary = false, bool enabled = true,
+                 bool alignLeft = false, bool placeholder = false) {
+        const bool hovered = enabled && rect.contains(float(mouse.x), float(mouse.y));
+        const auto edge = focused || selected ? ICE : CONTROL_EDGE;
+        fillRect(target, rect, edge);
+        const float border = focused ? 3.0f : 1.0f;
+        rect.left += border;
+        rect.top += border;
+        rect.width -= 2 * border;
+        rect.height -= 2 * border;
+        sf::Color interior = CONTROL;
+        if (!enabled) interior = PANEL;
+        else if (primary) interior = pressed ? sf::Color(142, 212, 231) : hovered ? sf::Color(179, 232, 244) : ICE;
+        else if (pressed) interior = sf::Color(48, 77, 66);
+        else if (selected || hovered) interior = sf::Color(41, 65, 55);
+        fillRect(target, rect, interior);
+        const auto ink = !enabled || placeholder ? MUTED : primary ? sf::Color(16, 29, 25) : INK;
+        label(target, font, title, 21, alignLeft ? rect.left + 12 : rect.left + rect.width * 0.5f,
+              rect.top + (rect.height - 29.0f) * 0.5f, ink, !alignLeft, rect.width - 24);
+    }
+
+    void drawRackPreview(sf::RenderTarget& target, const Table& table, sf::Vector2f apex,
+                         float scale, const std::array<sf::Texture, 16>& textures) {
+        const sf::Vector2f foot{TableGeometry::FOOT_SPOT_X, TableGeometry::FOOT_SPOT_Y};
+        for (const auto& ball : table.getBalls()) {
+            if (ball.getNumber() == 0) continue;
+            drawBallSprite(target, textures[ball.getNumber()], apex + (ball.getPosition() - foot) * scale,
+                           ball.getRadius() * 2 * scale);
+        }
+    }
+
+    void drawHeaderHUD(sf::RenderTarget& target, const MatchSession& session,
+                       const sf::Font& bold, const sf::Font& regular,
+                       const std::array<sf::Texture, 16>& textures) {
+        const auto& table = session.getTable();
+        const auto& config = session.getConfig();
+        const bool eight = config.gameType == GameType::EIGHT_BALL;
+        for (int index = 0; index < 2; ++index) {
+            const float x = index == 0 ? 208.0f : 762.0f;
+            const auto& player = session.getPlayer(index);
+            const bool active = index == session.getActivePlayerIndex();
+            fillRect(target, {x, 14, 310, 83}, PANEL);
+            fillRect(target, {x, 14, 310, 2}, active ? ICE : sf::Color(75, 100, 87));
+            label(target, bold, utf8(player.getName()), 23, x + 14, 20, INK, false, 221);
+            if (active) label(target, regular, "Giliran", 16, x + 250, 26, ICE);
+            if (!eight) continue;
+            const auto group = player.getBallGroup();
+            if (group == BallGroup::NONE) {
+                label(target, regular, "Belum ditentukan", 17, x + 14, 56, MUTED);
+                continue;
+            }
+            const bool solid = group == BallGroup::SOLID;
+            label(target, regular, solid ? "Polos" : "Garis", 16, x + 14, 57, MUTED);
+            const int first = solid ? 1 : 9;
+            for (int num = first; num < first + 7; ++num) {
+                const auto* ball = table.getBall(num);
+                if (ball && !ball->isPocketed()) {
+                    drawBallSprite(target, textures[num], {x + 75 + 29.0f * (num-first), 70}, 23);
+                }
+            }
+        }
+        label(target, bold, modeName(config.gameType), 22, 640, 14, INK, true);
+        if (!eight) {
+            bool anyRemaining = false;
+            for (int num = 1; num <= 9; ++num) {
+                const auto* ball = table.getBall(num);
+                if (ball && !ball->isPocketed()) {
+                    drawBallSprite(target, textures[num], {536 + 26.0f * (num - 1), 58}, 23);
+                    anyRemaining = true;
+                }
+            }
+            if (!anyRemaining) label(target, regular, "Tidak ada bola tersisa", 16, 640, 46, MUTED, true);
+        } else {
+            label(target, regular, "YouKnowBall", 16, 640, 49, MUTED, true);
+        }
+        const std::string time = config.unlimitedTime ? "Tanpa batas" :
+            "Setelan: " + std::to_string(config.timeLimitSeconds) + " detik";
+        label(target, regular, time, 14, 640, 77, MUTED, true);
+    }
+
+    void drawPocketTray(sf::RenderTarget& target, const MatchSession& session, const sf::Font& font,
+                        const std::array<sf::Texture, 16>& textures) {
+        fillRect(target, {35, 151, 50, 457}, sf::Color(65, 36, 21));
+        fillRect(target, {39, 178, 42, 426}, sf::Color(11, 15, 13));
+        label(target, font, "Masuk", 14, 60, 152, INK, true);
+        int count = 0;
+        const int last = session.getConfig().gameType == GameType::EIGHT_BALL ? 15 : 9;
+        for (int num = 1; num <= last; ++num) {
+            const auto* ball = session.getTable().getBall(num);
+            if (ball && ball->isPocketed()) {
+                drawBallSprite(target, textures[num], {60, 198 + 27.0f * count++}, 23);
+            }
+        }
+        if (count == 0) fillRect(target, {53, 196, 14, 2}, sf::Color(112, 138, 126));
     }
 
     void drawPowerBar(sf::RenderTarget& target, const Cue& cue, const sf::Font& fontBold) {
@@ -414,7 +545,7 @@ namespace RenderHelpers {
 
 ScreenManager::ScreenManager(MatchSession& session)
     : matchSession(session),
-      currentScreen(ScreenType::GAME),
+      currentScreen(ScreenType::MAIN_MENU),
       previousScreen(ScreenType::MAIN_MENU),
       mousePosition(0, 0),
       currentViewport(0.0f, 0.0f, 1.0f, 1.0f),
@@ -459,6 +590,9 @@ ScreenManager::ScreenManager(MatchSession& session)
 void ScreenManager::setScreen(ScreenType screen) {
     previousScreen = currentScreen;
     currentScreen = screen;
+    focusedControl = 0;
+    pressedControl = -1;
+    pocketAnimations.clear();
 }
 
 ScreenType ScreenManager::getCurrentScreen() const {
@@ -472,13 +606,213 @@ void ScreenManager::handleEvent(const sf::Event& event, const sf::Vector2f& logi
     );
 
     if (currentScreen == ScreenType::GAME) {
+#ifdef YKB_DEBUG
+        if (event.type == sf::Event::KeyPressed && handleDebugKey(event.key.code)) return;
+#endif
         matchSession.handleInputEvent(event, logicalMousePosition);
+    } else if (currentScreen == ScreenType::MAIN_MENU || currentScreen == ScreenType::MATCH_SETUP) {
+        handleMenuEvent(event, logicalMousePosition);
     }
+}
+
+void ScreenManager::beginSetup(GameType mode) {
+    setupConfig = MatchConfig();
+    setupConfig.gameType = mode;
+    setupConfig.timeLimitSeconds = 60;
+    setupNames = {};
+    setupError.clear();
+    previewTable.resetBalls(mode);
+    setScreen(ScreenType::MATCH_SETUP);
+}
+
+#ifdef YKB_DEBUG
+bool ScreenManager::handleDebugKey(sf::Keyboard::Key key) {
+    switch (key) {
+        case sf::Keyboard::F1: debugOverlay = !debugOverlay; return true;
+        case sf::Keyboard::F2:
+            if (debugOverlay) matchSession.applyDebugGroups();
+            return true;
+        case sf::Keyboard::R: matchSession.restartMatch(); break;
+        case sf::Keyboard::Num8:
+        case sf::Keyboard::Numpad8: matchSession.setGameMode(GameType::EIGHT_BALL); break;
+        case sf::Keyboard::Num9:
+        case sf::Keyboard::Numpad9: matchSession.setGameMode(GameType::NINE_BALL); break;
+        default: return false;
+    }
+    pocketAnimations.clear();
+    return true;
+}
+
+void ScreenManager::drawDebugOverlay(sf::RenderTarget& target) const {
+    using namespace RenderHelpers;
+    fillRect(target, {160, 672, 960, 36}, PANEL);
+    const bool eight = matchSession.getConfig().gameType == GameType::EIGHT_BALL;
+    label(target, fontBold, "Debug", 17, 174, 679, ICE);
+    label(target, fontRegular, eight ? "F1 Tutup   R Reset   8 / 9 Ganti mode   F2 Uji kelompok" :
+          "F1 Tutup   R Reset   8 / 9 Ganti mode", 16, 242, 680, INK);
+}
+#endif
+
+void ScreenManager::activateControl(int id) {
+    using namespace RenderHelpers;
+    if (currentScreen == ScreenType::MAIN_MENU) {
+        beginSetup(id == 0 ? GameType::EIGHT_BALL : GameType::NINE_BALL);
+        return;
+    }
+    if (id == LOCAL || id == BOT) {
+        setupConfig.opponentType = id == LOCAL ? OpponentType::LOCAL_PLAYER : OpponentType::BOT;
+        if (id == BOT) setupConfig.playerNames[1] = "Bot Easy";
+        setupError.clear();
+    } else if (id >= FIRST_TIMER && id < BACK) {
+        setupConfig.timeLimitSeconds = TIME_OPTIONS[id - FIRST_TIMER];
+        setupConfig.unlimitedTime = setupConfig.timeLimitSeconds == 0;
+    } else if (id == BACK) {
+        setScreen(ScreenType::MAIN_MENU);
+    } else if (id == START) {
+        if (setupConfig.opponentType == OpponentType::BOT) return;
+        for (int i = 0; i < 2; ++i) {
+            setupConfig.playerNames[i] = trimmedName(setupNames[i]);
+            if (setupConfig.playerNames[i].empty()) {
+                setupError = i == 0 ? "Isi nama pemain 1." : "Isi nama pemain 2.";
+                focusedControl = NAME1 + i;
+                return;
+            }
+        }
+        if (matchSession.startMatch(setupConfig)) setScreen(ScreenType::GAME);
+        else setupError = "Pertandingan tidak dapat dimulai.";
+    }
+}
+
+void ScreenManager::handleMenuEvent(const sf::Event& event, sf::Vector2f mouse) {
+    using namespace RenderHelpers;
+    const bool menu = currentScreen == ScreenType::MAIN_MENU;
+    const bool bot = !menu && setupConfig.opponentType == OpponentType::BOT;
+    const int count = menu ? 2 : START + 1;
+    auto enabled = [bot](int id) { return !bot || (id != NAME2 && id != START); };
+    const auto* bounds = menu ? MODE_BUTTONS : SETUP_CONTROLS;
+    if (event.type == sf::Event::LostFocus) pressedControl = -1;
+    if ((event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased) &&
+        event.mouseButton.button == sf::Mouse::Left) {
+        int hit = -1;
+        for (int i = 0; i < count; ++i) {
+            if (enabled(i) && bounds[i].contains(mouse)) { hit = i; break; }
+        }
+        if (event.type == sf::Event::MouseButtonPressed) {
+            pressedControl = hit;
+            focusedControl = hit;
+        } else {
+            const bool activate = hit >= 0 && hit == pressedControl;
+            pressedControl = -1;
+            if (activate) activateControl(hit);
+        }
+    } else if (event.type == sf::Event::KeyPressed) {
+        const auto key = event.key.code;
+        if (key == sf::Keyboard::Escape && !menu) {
+            setScreen(ScreenType::MAIN_MENU);
+        } else if (key == sf::Keyboard::Tab) {
+            const int step = event.key.shift ? -1 : 1;
+            do {
+                focusedControl = focusedControl < 0 ? (step > 0 ? 0 : count - 1) :
+                    (focusedControl + step + count) % count;
+            } while (!enabled(focusedControl));
+        } else if (focusedControl >= 0 && enabled(focusedControl)) {
+            const bool field = !menu && (focusedControl == NAME1 || focusedControl == NAME2);
+            if (key == sf::Keyboard::Return && field) {
+                focusedControl = focusedControl == NAME1 && !bot ? NAME2 : FIRST_TIMER;
+            } else if (key == sf::Keyboard::Return || (key == sf::Keyboard::Space && !field)) {
+                activateControl(focusedControl);
+            }
+        }
+    } else if (event.type == sf::Event::TextEntered && !menu &&
+               (focusedControl == NAME1 || focusedControl == NAME2) && enabled(focusedControl)) {
+        auto& name = setupNames[focusedControl - NAME1];
+        const auto c = event.text.unicode;
+        if (c == 8 && !name.isEmpty()) name.erase(name.getSize() - 1, 1);
+        else if (c >= 32 && (c < 127 || c >= 160) && c <= 0x10FFFF &&
+                 (c < 0xD800 || c > 0xDFFF) && fontRegular.getGlyph(c, 21, false).advance > 0 &&
+                 name.getSize() < 18) name += sf::String(c);
+        setupError.clear();
+    }
+}
+
+void ScreenManager::drawMenu(sf::RenderTarget& target) {
+    using namespace RenderHelpers;
+    // Kayu, kain, dan bola asli menjadi ilustrasi menu.
+    fillRect(target, {643, 109, 637, 502}, COLOR_WOOD_OUTER);
+    fillRect(target, {657, 122, 623, 476}, COLOR_WOOD_RAIL);
+    fillRect(target, {684, 148, 596, 424}, COLOR_FELT);
+    fillRect(target, {678, 148, 6, 424}, COLOR_CUSHION_TOP);
+    const auto& balls = previewTable;
+    drawRackPreview(target, balls, {958, 346}, 1.72f, ballTextures);
+    drawBallSprite(target, ballTextures[0], {799, 346}, 52);
+    label(target, fontBold, "YouKnowBall", 68, 144, 167);
+    label(target, fontRegular, "Biliar 2D", 24, 150, 251, MUTED);
+    control(target, fontBold, MODE_BUTTONS[0], "Main 8-Ball", mousePosition,
+            focusedControl == 0, pressedControl == 0, false, true);
+    control(target, fontBold, MODE_BUTTONS[1], "Main 9-Ball", mousePosition,
+            focusedControl == 1, pressedControl == 1);
+}
+
+void ScreenManager::drawSetup(sf::RenderTarget& target) {
+    using namespace RenderHelpers;
+    const bool bot = setupConfig.opponentType == OpponentType::BOT;
+    const bool eight = setupConfig.gameType == GameType::EIGHT_BALL;
+    label(target, fontBold, "Pengaturan pertandingan", 42, 148, 56);
+    label(target, fontBold, modeName(setupConfig.gameType), 27, 150, 113, ICE);
+    label(target, fontRegular, "Lawan", 20, 148, 153, INK);
+    auto drawControl = [&](int id, const sf::String& text, bool selected = false, bool primary = false,
+                           bool enabled = true, bool field = false, bool placeholder = false) {
+        control(target, field ? fontRegular : fontBold, SETUP_CONTROLS[id], text, mousePosition,
+                focusedControl == id, pressedControl == id, selected, primary, enabled, field, placeholder);
+    };
+    drawControl(LOCAL, bot ? "Pemain Lokal" : "> Pemain Lokal", !bot);
+    drawControl(BOT, bot ? "> Bot Easy" : "Bot Easy", bot);
+    label(target, fontRegular, "Nama pemain 1", 20, 148, 264);
+    label(target, fontRegular, bot ? "Lawan" : "Nama pemain 2", 20, 403, 264);
+    drawControl(NAME1, setupNames[0].isEmpty() && focusedControl != NAME1 ? sf::String("Isi nama") : setupNames[0],
+                false, false, true, true, setupNames[0].isEmpty());
+    drawControl(NAME2, bot ? sf::String("Bot Easy") : setupNames[1].isEmpty() && focusedControl != NAME2 ?
+                sf::String("Isi nama") : setupNames[1], false, false, !bot, true, setupNames[1].isEmpty());
+    label(target, fontRegular, "Batas waktu per pukulan", 20, 148, 375);
+    for (int i = 0; i < 4; ++i) {
+        const int seconds = TIME_OPTIONS[i];
+        const bool selected = seconds == 0 ? setupConfig.unlimitedTime :
+            !setupConfig.unlimitedTime && setupConfig.timeLimitSeconds == seconds;
+        const auto text = seconds == 0 ? std::string("Tanpa batas") : std::to_string(seconds) + " detik";
+        drawControl(FIRST_TIMER + i, selected ? "> " + text : text, selected);
+    }
+    if (bot || !setupError.isEmpty()) {
+        label(target, fontRegular, bot ? sf::String("Bot Easy belum bisa dimainkan.") : setupError,
+              20, 148, 492, INK);
+    }
+    if (!setupConfig.unlimitedTime) {
+        label(target, fontRegular, "Hitung mundur belum aktif.", 17, 148, 527, MUTED);
+    }
+    drawControl(BACK, "Kembali");
+    drawControl(START, "Mulai", false, true, !bot);
+
+    fillRect(target, {729, 144, 405, 498}, PANEL);
+    fillRect(target, {729, 144, 405, 5}, COLOR_WOOD_RAIL);
+    label(target, fontBold, eight ? "Susunan 8-Ball" : "Susunan 9-Ball", 27, 758, 173);
+    fillRect(target, {758, 229, 347, 242}, COLOR_WOOD_RAIL);
+    fillRect(target, {771, 242, 321, 216}, COLOR_FELT);
+    drawRackPreview(target, previewTable, {861, 350}, 1.51f, ballTextures);
+    label(target, fontRegular, "Klik dan tahan di meja untuk membidik.", 18, 758, 494, INK);
+    label(target, fontRegular, "Atur power di bar kanan, lalu lepas.", 18, 758, 523, INK);
+    label(target, fontRegular, "Space membatalkan power.", 18, 758, 552, MUTED);
 }
 
 void ScreenManager::update(float deltaTime) {
     if (currentScreen == ScreenType::GAME) {
+        for (auto& animation : pocketAnimations) animation.elapsed += deltaTime;
+        pocketAnimations.erase(std::remove_if(pocketAnimations.begin(), pocketAnimations.end(),
+            [](const PocketAnimation& animation) {
+                return animation.elapsed >= RenderHelpers::POCKET_ANIMATION_TIME;
+            }), pocketAnimations.end());
         matchSession.update(deltaTime);
+        for (const auto& entry : matchSession.takePocketEntries()) {
+            pocketAnimations.push_back({entry, 0.0f});
+        }
     }
 }
 
@@ -487,11 +821,30 @@ void ScreenManager::render(sf::RenderTarget& target) {
     view.setViewport(currentViewport);
     target.setView(view);
 
+    if (currentScreen == ScreenType::MAIN_MENU) { drawMenu(target); return; }
+    if (currentScreen == ScreenType::MATCH_SETUP) { drawSetup(target); return; }
+
     RenderHelpers::drawTableFrame(target);
     RenderHelpers::drawFeltSurface(target);
     RenderHelpers::drawTableMarkings(target);
     RenderHelpers::drawDiamonds(target);
     RenderHelpers::drawPockets(target, matchSession.getTable().getPockets());
+    for (const auto& animation : pocketAnimations) {
+        const auto& entry = animation.entry;
+        if (entry.ballNumber < 0 || entry.ballNumber >= 16) continue;
+        const float t = animation.elapsed / RenderHelpers::POCKET_ANIMATION_TIME;
+        const auto& pocket = matchSession.getTable().getPockets().at(entry.pocketID);
+        // Bola meneruskan arah masuk sebelum tenggelam di balik bibir dan jaw.
+        const float travel = t * (2.0f - t);
+        const float sink = std::max(0.0f, (t - 0.20f) / 0.80f);
+        const auto center = entry.position + (entry.direction * 5.0f + pocket.outward * 15.0f) * travel;
+        const auto shade = static_cast<sf::Uint8>(255.0f - 165.0f * sink);
+        const auto alpha = static_cast<sf::Uint8>(255.0f * (1.0f - sink * sink));
+        RenderHelpers::drawBallSprite(target, ballTextures[entry.ballNumber], center,
+            TableGeometry::BALL_DIAMETER * (1.0f - 0.62f * sink), sf::Color(shade, shade, shade, alpha));
+    }
+    RenderHelpers::drawPocketLips(target, matchSession.getTable().getPockets());
+    RenderHelpers::drawCushions(target, matchSession.getTable());
     RenderHelpers::drawBalls(target, matchSession.getTable().getBalls(), ballTextures);
 
     if (matchSession.getState() == MatchState::AIMING ||
@@ -500,8 +853,12 @@ void ScreenManager::render(sf::RenderTarget& target) {
         RenderHelpers::drawCueStick(target, matchSession.getTable(), matchSession.getCue());
     }
 
-    RenderHelpers::drawHeaderHUD(target, matchSession, fontBold, fontRegular);
+    RenderHelpers::drawHeaderHUD(target, matchSession, fontBold, fontRegular, ballTextures);
+    RenderHelpers::drawPocketTray(target, matchSession, fontBold, ballTextures);
     RenderHelpers::drawPowerBar(target, matchSession.getCue(), fontBold);
+#ifdef YKB_DEBUG
+    if (debugOverlay) drawDebugOverlay(target);
+#endif
 }
 
 void ScreenManager::setViewport(const sf::FloatRect& viewport) {
@@ -509,7 +866,7 @@ void ScreenManager::setViewport(const sf::FloatRect& viewport) {
 }
 
 void ScreenManager::openMatchSetup() {
-    setScreen(ScreenType::MATCH_SETUP);
+    beginSetup(setupConfig.gameType);
 }
 
 void ScreenManager::openSettings() {

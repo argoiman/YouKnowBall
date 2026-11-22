@@ -22,14 +22,45 @@ void Table::initialize(GameType gameType) {
                                 TableGeometry::PLAYING_AREA_WIDTH,
                                 TableGeometry::PLAYING_AREA_HEIGHT);
 
+    using namespace TableGeometry;
+    const float l = playingArea.left, t = playingArea.top;
+    const float r = l + playingArea.width, bottom = t + playingArea.height;
+    const float m = (l + r) * 0.5f;
+    const float c = CORNER_CUT, s = SIDE_HALF_MOUTH;
+    const float diagonal = std::sqrt(0.5f);
+
     pockets.clear();
-    // 6 Pocket meja biliar: 4 sudut dan 2 tengah
-    pockets.emplace_back(0, sf::Vector2f(TableGeometry::PLAYING_AREA_X, TableGeometry::PLAYING_AREA_Y), TableGeometry::CAPTURE_RADIUS);
-    pockets.emplace_back(1, sf::Vector2f(TableGeometry::PLAYING_AREA_X + TableGeometry::PLAYING_AREA_WIDTH * 0.5f, TableGeometry::PLAYING_AREA_Y), TableGeometry::CAPTURE_RADIUS);
-    pockets.emplace_back(2, sf::Vector2f(TableGeometry::PLAYING_AREA_X + TableGeometry::PLAYING_AREA_WIDTH, TableGeometry::PLAYING_AREA_Y), TableGeometry::CAPTURE_RADIUS);
-    pockets.emplace_back(3, sf::Vector2f(TableGeometry::PLAYING_AREA_X, TableGeometry::PLAYING_AREA_Y + TableGeometry::PLAYING_AREA_HEIGHT), TableGeometry::CAPTURE_RADIUS);
-    pockets.emplace_back(4, sf::Vector2f(TableGeometry::PLAYING_AREA_X + TableGeometry::PLAYING_AREA_WIDTH * 0.5f, TableGeometry::PLAYING_AREA_Y + TableGeometry::PLAYING_AREA_HEIGHT), TableGeometry::CAPTURE_RADIUS);
-    pockets.emplace_back(5, sf::Vector2f(TableGeometry::PLAYING_AREA_X + TableGeometry::PLAYING_AREA_WIDTH, TableGeometry::PLAYING_AREA_Y + TableGeometry::PLAYING_AREA_HEIGHT), TableGeometry::CAPTURE_RADIUS);
+    cushions.clear();
+    auto addPocket = [&](sf::Vector2f a, sf::Vector2f b, sf::Vector2f outward) {
+        pockets.emplace_back(static_cast<int>(pockets.size()), (a + b) * 0.5f + outward * JAW_DEPTH,
+                             CAPTURE_RADIUS);
+        auto& pocket = pockets.back();
+        pocket.mouthA = a;
+        pocket.mouthB = b;
+        pocket.outward = outward;
+    };
+    addPocket({l, t+c}, {l+c, t}, {-diagonal, -diagonal});
+    addPocket({m-s, t}, {m+s, t}, {0, -1});
+    addPocket({r-c, t}, {r, t+c}, {diagonal, -diagonal});
+    addPocket({l, bottom-c}, {l+c, bottom}, {-diagonal, diagonal});
+    addPocket({m-s, bottom}, {m+s, bottom}, {0, 1});
+    addPocket({r-c, bottom}, {r, bottom-c}, {diagonal, diagonal});
+
+    cushions = {
+        {pockets[0].mouthB, pockets[1].mouthA, {0, 1}},
+        {pockets[1].mouthB, pockets[2].mouthA, {0, 1}},
+        {pockets[2].mouthB, pockets[5].mouthB, {-1, 0}},
+        {pockets[3].mouthB, pockets[4].mouthA, {0, -1}},
+        {pockets[4].mouthB, pockets[5].mouthA, {0, -1}},
+        {pockets[0].mouthA, pockets[3].mouthA, {1, 0}},
+    };
+    for (const auto& pocket : pockets) {
+        const auto span = pocket.mouthB - pocket.mouthA;
+        const auto across = span / std::sqrt(dot(span, span));
+        const auto depth = pocket.outward * JAW_DEPTH;
+        cushions.push_back({pocket.mouthA, pocket.mouthA + depth, across});
+        cushions.push_back({pocket.mouthB, pocket.mouthB + depth, -across});
+    }
 
     resetBalls(gameType);
 }
@@ -121,6 +152,10 @@ const std::vector<PocketData>& Table::getPockets() const {
     return pockets;
 }
 
+const std::vector<TableGeometry::CushionSegment>& Table::getCushions() const {
+    return cushions;
+}
+
 bool Table::isInsidePlayableArea(const sf::Vector2f& position) const {
     return position.x >= playingArea.left &&
            position.x <= playingArea.left + playingArea.width &&
@@ -153,12 +188,12 @@ bool Table::canPlaceCueBall(const sf::Vector2f& position) const {
         }
     }
 
-    // 3. Memeriksa area pocket
+    // Pusat cue ball tidak boleh sudah berada di sisi lubang dari mulut pocket.
     for (const auto& p : pockets) {
-        float dx = position.x - p.centerPosition.x;
-        float dy = position.y - p.centerPosition.y;
-        float distSq = dx * dx + dy * dy;
-        if (distSq < p.captureRadius * p.captureRadius) {
+        const auto span = p.mouthB - p.mouthA;
+        const float across = TableGeometry::dot(position - p.mouthA, span);
+        if (TableGeometry::dot(position - p.mouthA, p.outward) >= 0 &&
+            across >= 0 && across <= TableGeometry::dot(span, span)) {
             return false;
         }
     }
