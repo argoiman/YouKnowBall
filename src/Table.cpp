@@ -219,29 +219,44 @@ void Table::respotBall(int ballNumber) {
         return;
     }
 
-    sf::Vector2f spotPos(TableGeometry::FOOT_SPOT_X, TableGeometry::FOOT_SPOT_Y);
     const float r = b->getRadius();
+    const float step = 2.0f * r + 1.0f;
 
-    bool occupied = true;
-    while (occupied) {
-        occupied = false;
+    auto isSpotFree = [&](const sf::Vector2f& candidate) -> bool {
+        if (candidate.x - r < playingArea.left ||
+            candidate.x + r > playingArea.left + playingArea.width ||
+            candidate.y - r < playingArea.top ||
+            candidate.y + r > playingArea.top + playingArea.height) {
+            return false;
+        }
         for (const auto& other : balls) {
             if (other.getNumber() == ballNumber || other.isPocketed()) {
                 continue;
             }
-            float dx = spotPos.x - other.getPosition().x;
-            float dy = spotPos.y - other.getPosition().y;
-            float distSq = dx * dx + dy * dy;
-            float minDist = r + other.getRadius();
-            if (distSq < minDist * minDist) {
-                occupied = true;
-                spotPos.x += (r + other.getRadius() + 1.0f);
-                break;
+            const float dx = candidate.x - other.getPosition().x;
+            const float dy = candidate.y - other.getPosition().y;
+            const float minDist = r + other.getRadius();
+            if (dx * dx + dy * dy < minDist * minDist) {
+                return false;
             }
         }
-        if (spotPos.x + r > playingArea.left + playingArea.width) {
-            return; // Tidak mengaktifkan bola jika tidak ada spot kosong yang valid.
+        return true;
+    };
+
+    sf::Vector2f spotPos(TableGeometry::FOOT_SPOT_X, TableGeometry::FOOT_SPOT_Y);
+    while (!isSpotFree(spotPos) && spotPos.x + r <= playingArea.left + playingArea.width) {
+        spotPos.x += step;
+    }
+
+    if (!isSpotFree(spotPos)) {
+        spotPos = sf::Vector2f(TableGeometry::FOOT_SPOT_X - step, TableGeometry::FOOT_SPOT_Y);
+        while (!isSpotFree(spotPos) && spotPos.x - r >= playingArea.left) {
+            spotPos.x -= step;
         }
+    }
+
+    if (!isSpotFree(spotPos)) {
+        spotPos = sf::Vector2f(TableGeometry::HEAD_SPOT_X, TableGeometry::HEAD_SPOT_Y);
     }
 
     b->setPosition(spotPos);

@@ -1,6 +1,6 @@
 /*
 Program: YouKnowBall
-Deskripsi: Implementasi visual rendering meja, bola, prediksi ganda putih proporsional, power gauge 15 bar, dan HUD
+Deskripsi: Implementasi visual rendering meja, bola, prediksi ganda, power gauge 15 bar, HUD, dan status pertandingan
 Penulis: Kelompok 9 - DPBO
 */
 
@@ -63,14 +63,15 @@ namespace RenderHelpers {
         woodRail.setOutlineThickness(1.0f);
         woodRail.setOutlineColor(COLOR_WOOD_INNER);
         target.draw(woodRail);
-
     }
 
     void drawQuad(sf::RenderTarget& target, sf::Vector2f a, sf::Vector2f b,
                   sf::Vector2f c, sf::Vector2f d, sf::Color color) {
         sf::ConvexShape quad(4);
-        quad.setPoint(0, a); quad.setPoint(1, b);
-        quad.setPoint(2, c); quad.setPoint(3, d);
+        quad.setPoint(0, a);
+        quad.setPoint(1, b);
+        quad.setPoint(2, c);
+        quad.setPoint(3, d);
         quad.setFillColor(color);
         target.draw(quad);
     }
@@ -408,30 +409,50 @@ namespace RenderHelpers {
         const auto& table = session.getTable();
         const auto& config = session.getConfig();
         const bool eight = config.gameType == GameType::EIGHT_BALL;
+        const bool finished = session.getState() == MatchState::FINISHED;
+
         for (int index = 0; index < 2; ++index) {
             const float x = index == 0 ? 208.0f : 762.0f;
             const auto& player = session.getPlayer(index);
-            const bool active = index == session.getActivePlayerIndex();
+            const bool active = !finished && (index == session.getActivePlayerIndex());
+            const bool isWinner = finished && (index == session.getWinnerIndex());
+
             fillRect(target, {x, 14, 310, 83}, PANEL);
-            fillRect(target, {x, 14, 310, 2}, active ? ICE : sf::Color(75, 100, 87));
+            fillRect(target, {x, 14, 310, 2},
+                     isWinner ? COLOR_DIAMOND : (active ? ICE : sf::Color(75, 100, 87)));
             label(target, bold, utf8(player.getName()), 23, x + 14, 20, INK, false, 221);
-            if (active) label(target, regular, "Giliran", 16, x + 250, 26, ICE);
+            if (isWinner) {
+                label(target, bold, "Menang", 16, x + 244, 26, COLOR_DIAMOND);
+            } else if (active) {
+                label(target, regular, "Giliran", 16, x + 250, 26, ICE);
+            }
+
             if (!eight) continue;
             const auto group = player.getBallGroup();
             if (group == BallGroup::NONE) {
                 label(target, regular, "Belum ditentukan", 17, x + 14, 56, MUTED);
                 continue;
             }
+
             const bool solid = group == BallGroup::SOLID;
             label(target, regular, solid ? "Polos" : "Garis", 16, x + 14, 57, MUTED);
             const int first = solid ? 1 : 9;
+            bool anyRemaining = false;
             for (int num = first; num < first + 7; ++num) {
                 const auto* ball = table.getBall(num);
                 if (ball && !ball->isPocketed()) {
-                    drawBallSprite(target, textures[num], {x + 75 + 29.0f * (num-first), 70}, 23);
+                    drawBallSprite(target, textures[num], {x + 75 + 29.0f * (num - first), 70}, 23);
+                    anyRemaining = true;
+                }
+            }
+            if (!anyRemaining) {
+                const auto* eightBall = table.getBall(8);
+                if (eightBall && !eightBall->isPocketed()) {
+                    drawBallSprite(target, textures[8], {x + 75, 70}, 23);
                 }
             }
         }
+
         label(target, bold, modeName(config.gameType), 22, 640, 14, INK, true);
         if (!eight) {
             bool anyRemaining = false;
@@ -446,9 +467,17 @@ namespace RenderHelpers {
         } else {
             label(target, regular, "YouKnowBall", 16, 640, 49, MUTED, true);
         }
-        const std::string time = config.unlimitedTime ? "Tanpa batas" :
-            "Setelan: " + std::to_string(config.timeLimitSeconds) + " detik";
-        label(target, regular, time, 14, 640, 77, MUTED, true);
+
+        if (config.unlimitedTime) {
+            label(target, regular, "Tanpa batas", 14, 640, 77, MUTED, true);
+        } else {
+            const int sec = std::max(0, static_cast<int>(std::ceil(session.getRemainingShotTime())));
+            const MatchState st = session.getState();
+            const bool urgent = (sec <= 5) &&
+                (st == MatchState::AIMING || st == MatchState::POWER_SETTING || st == MatchState::BALL_IN_HAND);
+            const sf::Color timeColor = urgent ? sf::Color(231, 76, 60) : INK;
+            label(target, bold, "Waktu: " + std::to_string(sec) + " dtk", 15, 640, 76, timeColor, true);
+        }
     }
 
     void drawPocketTray(sf::RenderTarget& target, const MatchSession& session, const sf::Font& font,
@@ -541,6 +570,64 @@ namespace RenderHelpers {
         target.draw(powerText);
     }
 
+    void drawMatchStatusBar(sf::RenderTarget& target, const MatchSession& session,
+                            const sf::Font& bold, const sf::Font& regular) {
+        fillRect(target, {160, 672, 960, 36}, PANEL);
+        fillRect(target, {160, 672, 960, 2}, sf::Color(75, 100, 87));
+
+        std::string phaseTag = "Siap";
+        sf::Color tagColor = ICE;
+        switch (session.getState()) {
+            case MatchState::AIMING:
+                phaseTag = session.isBotTurn() ? "Bot Easy" : "Membidik";
+                break;
+            case MatchState::POWER_SETTING:
+                phaseTag = "Power";
+                tagColor = COLOR_DIAMOND;
+                break;
+            case MatchState::BALL_IN_HAND:
+                phaseTag = "Ball-in-Hand";
+                tagColor = sf::Color(46, 204, 113);
+                break;
+            case MatchState::SIMULATING:
+                phaseTag = "Simulasi";
+                tagColor = MUTED;
+                break;
+            case MatchState::PAUSED:
+                phaseTag = "Jeda (Esc)";
+                tagColor = COLOR_DIAMOND;
+                break;
+            case MatchState::FINISHED:
+                phaseTag = "Selesai";
+                tagColor = COLOR_DIAMOND;
+                break;
+            default:
+                break;
+        }
+
+        label(target, bold, phaseTag, 16, 174, 680, tagColor);
+        label(target, regular, utf8(session.getStatusBannerText()), 16, 290, 680, INK, false, 650.0f);
+        label(target, regular,
+              session.getState() == MatchState::FINISHED ? "R Rematch   M Menu" : "Esc Jeda   R Ulang",
+              15, 955, 681, MUTED, false, 152.0f);
+    }
+
+    void drawBallInHandPreview(sf::RenderTarget& target, const Table& table,
+                               const sf::Texture& cueTexture, sf::Vector2i mouse) {
+        const sf::Vector2f pos(static_cast<float>(mouse.x), static_cast<float>(mouse.y));
+        const bool valid = table.canPlaceCueBall(pos);
+        drawBallSprite(target, cueTexture, pos, TableGeometry::BALL_DIAMETER,
+                       valid ? sf::Color(255, 255, 255, 185) : sf::Color(235, 95, 95, 170));
+
+        sf::CircleShape ring(TableGeometry::BALL_RADIUS + 2.0f);
+        ring.setOrigin(TableGeometry::BALL_RADIUS + 2.0f, TableGeometry::BALL_RADIUS + 2.0f);
+        ring.setPosition(pos);
+        ring.setFillColor(sf::Color::Transparent);
+        ring.setOutlineThickness(1.5f);
+        ring.setOutlineColor(valid ? ICE : sf::Color(231, 76, 60));
+        target.draw(ring);
+    }
+
 } // namespace RenderHelpers
 
 ScreenManager::ScreenManager(MatchSession& session)
@@ -606,9 +693,28 @@ void ScreenManager::handleEvent(const sf::Event& event, const sf::Vector2f& logi
     );
 
     if (currentScreen == ScreenType::GAME) {
+        if (event.type == sf::Event::KeyPressed) {
+            if (event.key.code == sf::Keyboard::Escape) {
+                if (matchSession.getState() == MatchState::PAUSED) {
+                    matchSession.resumeMatch();
+                } else if (matchSession.getState() != MatchState::FINISHED) {
+                    matchSession.pauseMatch();
+                }
+                return;
+            }
+            if (event.key.code == sf::Keyboard::R) {
+                matchSession.restartMatch();
+                pocketAnimations.clear();
+                return;
+            }
+            if (event.key.code == sf::Keyboard::M && matchSession.getState() == MatchState::FINISHED) {
+                setScreen(ScreenType::MAIN_MENU);
+                return;
+            }
 #ifdef YKB_DEBUG
-        if (event.type == sf::Event::KeyPressed && handleDebugKey(event.key.code)) return;
+            if (handleDebugKey(event.key.code)) return;
 #endif
+        }
         matchSession.handleInputEvent(event, logicalMousePosition);
     } else if (currentScreen == ScreenType::MAIN_MENU || currentScreen == ScreenType::MATCH_SETUP) {
         handleMenuEvent(event, logicalMousePosition);
@@ -669,14 +775,17 @@ void ScreenManager::activateControl(int id) {
     } else if (id == BACK) {
         setScreen(ScreenType::MAIN_MENU);
     } else if (id == START) {
-        if (setupConfig.opponentType == OpponentType::BOT) return;
-        for (int i = 0; i < 2; ++i) {
+        const int requiredNames = (setupConfig.opponentType == OpponentType::BOT) ? 1 : 2;
+        for (int i = 0; i < requiredNames; ++i) {
             setupConfig.playerNames[i] = trimmedName(setupNames[i]);
             if (setupConfig.playerNames[i].empty()) {
                 setupError = i == 0 ? "Isi nama pemain 1." : "Isi nama pemain 2.";
                 focusedControl = NAME1 + i;
                 return;
             }
+        }
+        if (setupConfig.opponentType == OpponentType::BOT) {
+            setupConfig.playerNames[1] = "Bot Easy";
         }
         if (matchSession.startMatch(setupConfig)) setScreen(ScreenType::GAME);
         else setupError = "Pertandingan tidak dapat dimulai.";
@@ -688,7 +797,7 @@ void ScreenManager::handleMenuEvent(const sf::Event& event, sf::Vector2f mouse) 
     const bool menu = currentScreen == ScreenType::MAIN_MENU;
     const bool bot = !menu && setupConfig.opponentType == OpponentType::BOT;
     const int count = menu ? 2 : START + 1;
-    auto enabled = [bot](int id) { return !bot || (id != NAME2 && id != START); };
+    auto enabled = [bot](int id) { return !bot || id != NAME2; };
     const auto* bounds = menu ? MODE_BUTTONS : SETUP_CONTROLS;
     if (event.type == sf::Event::LostFocus) pressedControl = -1;
     if ((event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased) &&
@@ -781,15 +890,11 @@ void ScreenManager::drawSetup(sf::RenderTarget& target) {
         const auto text = seconds == 0 ? std::string("Tanpa batas") : std::to_string(seconds) + " detik";
         drawControl(FIRST_TIMER + i, selected ? "> " + text : text, selected);
     }
-    if (bot || !setupError.isEmpty()) {
-        label(target, fontRegular, bot ? sf::String("Bot Easy belum bisa dimainkan.") : setupError,
-              20, 148, 492, INK);
-    }
-    if (!setupConfig.unlimitedTime) {
-        label(target, fontRegular, "Hitung mundur belum aktif.", 17, 148, 527, MUTED);
+    if (!setupError.isEmpty()) {
+        label(target, fontRegular, setupError, 20, 148, 492, sf::Color(231, 76, 60));
     }
     drawControl(BACK, "Kembali");
-    drawControl(START, "Mulai", false, true, !bot);
+    drawControl(START, "Mulai", false, true, true);
 
     fillRect(target, {729, 144, 405, 498}, PANEL);
     fillRect(target, {729, 144, 405, 5}, COLOR_WOOD_RAIL);
@@ -847,8 +952,13 @@ void ScreenManager::render(sf::RenderTarget& target) {
     RenderHelpers::drawCushions(target, matchSession.getTable());
     RenderHelpers::drawBalls(target, matchSession.getTable().getBalls(), ballTextures);
 
-    if (matchSession.getState() == MatchState::AIMING ||
-        matchSession.getState() == MatchState::POWER_SETTING) {
+    if (matchSession.getState() == MatchState::BALL_IN_HAND && !matchSession.isBotTurn()) {
+        RenderHelpers::drawBallInHandPreview(target, matchSession.getTable(), ballTextures[0], mousePosition);
+    }
+
+    if ((matchSession.getState() == MatchState::AIMING ||
+         matchSession.getState() == MatchState::POWER_SETTING) &&
+        !matchSession.isBotTurn()) {
         RenderHelpers::drawAimGuideline(target, matchSession.getTable(), matchSession.getCue());
         RenderHelpers::drawCueStick(target, matchSession.getTable(), matchSession.getCue());
     }
@@ -856,6 +966,7 @@ void ScreenManager::render(sf::RenderTarget& target) {
     RenderHelpers::drawHeaderHUD(target, matchSession, fontBold, fontRegular, ballTextures);
     RenderHelpers::drawPocketTray(target, matchSession, fontBold, ballTextures);
     RenderHelpers::drawPowerBar(target, matchSession.getCue(), fontBold);
+    RenderHelpers::drawMatchStatusBar(target, matchSession, fontBold, fontRegular);
 #ifdef YKB_DEBUG
     if (debugOverlay) drawDebugOverlay(target);
 #endif
