@@ -8,6 +8,7 @@ Penulis: Kelompok 9 - DPBO
 */
 
 #include <array>
+#include <vector>
 #include <SFML/Graphics.hpp>
 #include "GameTypes.hpp"
 #include "MatchSession.hpp"

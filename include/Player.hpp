@@ -29,9 +29,11 @@ public:
 
     void addPocketedBall(int ballNumber);
     void addFoul();
+    void addShot();
 
     int getPocketedCount() const;
     int getFoulCount() const;
+    int getShotCount() const;
 
     void resetStats();
 };

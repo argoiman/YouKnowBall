@@ -40,12 +40,20 @@ void Player::addFoul() {
     ++foulCount;
 }
 
+void Player::addShot() {
+    ++shotCount;
+}
+
 int Player::getPocketedCount() const {
     return pocketedBallCount;
 }
 
 int Player::getFoulCount() const {
     return foulCount;
+}
+
+int Player::getShotCount() const {
+    return shotCount;
 }
 
 void Player::resetStats() {
