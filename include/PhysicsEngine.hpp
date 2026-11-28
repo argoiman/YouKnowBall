@@ -24,6 +24,9 @@ private:
     bool firstContactRecorded;
     std::array<bool, 16> breakCushionTouched;
     std::vector<PocketEntry> pocketEntries;
+    void advanceBall(const Table& table, Ball& ball, float seconds);
+    void recordCushion(int number);
+    void captureBall(Ball& ball, const PocketData& pocket, sf::Vector2f direction);
 
 public:
     PhysicsEngine();

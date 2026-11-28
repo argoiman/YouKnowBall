@@ -9,7 +9,6 @@ Penulis: Kelompok 9 - DPBO
 #include "Ball.hpp"
 #include "TableGeometry.hpp"
 #include <cmath>
-#include <limits>
 
 Cue::Cue()
     : angleRadians(0.0f),
@@ -78,29 +77,17 @@ std::vector<sf::Vector2f> Cue::predictTrajectory(const Table& table) const {
     const sf::Vector2f startPos = cueBall->getPosition();
     const float cueRadius = cueBall->getRadius();
 
-    // 1. Cari jarak terdekat ke cushion
-    const float minX = TableGeometry::PLAYING_AREA_X + cueRadius;
-    const float maxX = TableGeometry::PLAYING_AREA_X + TableGeometry::PLAYING_AREA_WIDTH - cueRadius;
-    const float minY = TableGeometry::PLAYING_AREA_Y + cueRadius;
-    const float maxY = TableGeometry::PLAYING_AREA_Y + TableGeometry::PLAYING_AREA_HEIGHT - cueRadius;
-
-    float bestDist = std::numeric_limits<float>::max();
-
-    if (dir.x > 0.0001f) {
-        float tx = (maxX - startPos.x) / dir.x;
-        if (tx >= 0.0f && tx < bestDist) bestDist = tx;
-    } else if (dir.x < -0.0001f) {
-        float tx = (minX - startPos.x) / dir.x;
-        if (tx >= 0.0f && tx < bestDist) bestDist = tx;
+    // Cari kontak pertama dengan meja atau tepi jatuh.
+    const float rayLength = TableGeometry::PLAYING_AREA_WIDTH + TableGeometry::PLAYING_AREA_HEIGHT;
+    float time = 1.f;
+    sf::Vector2f normal;
+    for (const auto& edge : table.getCushions()) {
+        TableGeometry::sweepCushion(edge, startPos, dir * rayLength, cueRadius, time, normal);
     }
-
-    if (dir.y > 0.0001f) {
-        float ty = (maxY - startPos.y) / dir.y;
-        if (ty >= 0.0f && ty < bestDist) bestDist = ty;
-    } else if (dir.y < -0.0001f) {
-        float ty = (minY - startPos.y) / dir.y;
-        if (ty >= 0.0f && ty < bestDist) bestDist = ty;
+    for (const auto& pocket : table.getPockets()) {
+        TableGeometry::sweepDrop(pocket, startPos, dir * rayLength, cueRadius, time);
     }
+    float bestDist = time < 1.f ? time * rayLength : aimLineLength;
 
     // 2. Cari tumbukan pertama dengan object ball aktif
     const Ball* hitBall = nullptr;
@@ -130,10 +117,6 @@ std::vector<sf::Vector2f> Cue::predictTrajectory(const Table& table) const {
             bestDist = tHit;
             hitBall = &ball;
         }
-    }
-
-    if (bestDist == std::numeric_limits<float>::max()) {
-        bestDist = aimLineLength;
     }
 
     sf::Vector2f ghostPos = startPos + dir * bestDist;

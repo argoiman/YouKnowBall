@@ -22,6 +22,8 @@ Penulis: Kelompok 9 - DPBO
 #include "Player.hpp"
 #include "PlayerController.hpp"
 
+class StorageManager;
+
 class MatchSession {
 private:
     MatchConfig config;
@@ -35,6 +37,13 @@ private:
     float activeDuration;
     bool isResultSaved;
     bool isBreakShot;
+    float mouseSensitivity;
+
+    StorageManager* storageManager;
+    MatchRecord lastMatchRecord;
+    bool lastRecordSaveAttempted;
+    bool lastRecordSaveSucceeded;
+    std::string lastRecordSaveError;
 
     Table table;
     Cue cue;
@@ -47,6 +56,7 @@ private:
 
     void restoreCueBallAfterScratch();
     void updateStatusBannerAfterShot();
+    std::string buildWinReasonText() const;
 
 public:
     MatchSession();
@@ -69,7 +79,11 @@ public:
     const Player& getActivePlayer() const;
     const MatchConfig& getConfig() const;
 
-    // Accessor & technical wiring untuk UI, aturan, dan integrasi
+    // Accessor & technical wiring untuk UI, aturan, penyimpanan, dan integrasi
+    void setStorageManager(StorageManager* storage);
+    void setMouseSensitivity(float sensitivity);
+    void abortMatch();
+    bool rematch();
     void handleInputEvent(const sf::Event& event, const sf::Vector2f& logicalMousePosition);
     void setGameMode(GameType mode);
     const Table& getTable() const;
@@ -79,8 +93,13 @@ public:
     const ShotResult& getLastShotResult() const;
     const RuleOutcome& getLastRuleOutcome() const;
     float getRemainingShotTime() const;
+    float getActiveDuration() const;
     int getWinnerIndex() const;
     const std::string& getStatusBannerText() const;
+    const MatchRecord& getLastMatchRecord() const;
+    bool isResultSavedToStorage() const;
+    bool didLastRecordSaveFail() const;
+    const std::string& getLastRecordSaveError() const;
     std::vector<PocketEntry> takePocketEntries();
     bool isSettingPower() const;
     bool isBotTurn() const;
