@@ -37,7 +37,7 @@ cp -r assets build/playable/
 PATH="$SFML_ROOT/bin:$PATH" ./build/playable/YouKnowBall.exe
 ```
 
-Untuk uji tanpa kompilasi, ambil folder [`deliverables/YouKnowBall_Minggu13/playable/`](deliverables/YouKnowBall_Minggu13/playable/) melalui checkout branch ini atau **Download ZIP**, lalu jalankan `YouKnowBall.exe` dari paket yang diekstrak. Pertahankan DLL, `assets/`, dan lisensi bersama executable. Lihat [pemberitahuan komponen runtime](deliverables/YouKnowBall_Minggu13/playable/licenses/NOTICE.txt).
+Untuk uji tanpa kompilasi, checkout branch ini atau pilih **Download ZIP**, lalu buka [`playable/YouKnowBall.exe`](playable/) dari folder yang sudah diekstrak. Pertahankan DLL, `assets/`, dan lisensi bersama executable. Lihat [pemberitahuan komponen runtime](playable/licenses/NOTICE.txt).
 
 Pilih 8-Ball atau 9-Ball, lalu atur lawan lokal atau Bot Easy, nama pemain, dan waktu. Klik dan tahan di meja untuk membidik. Atur power di bar kanan, lalu lepas untuk memukul. Space membatalkan power. Pengaturan dan riwayat pertandingan disimpan secara lokal. Build ini belum menyertakan musik atau efek suara.
 
