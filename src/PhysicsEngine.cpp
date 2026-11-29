@@ -9,6 +9,11 @@ Penulis: Kelompok 9 - DPBO
 #include <algorithm>
 #include <cmath>
 
+namespace {
+constexpr float cushionRestitution = 0.84f;
+constexpr float contactSlop = 0.005f;
+}
+
 PhysicsEngine::PhysicsEngine()
     : frictionCoefficient(0.55f),
       restitution(0.95f),
@@ -50,13 +55,14 @@ void PhysicsEngine::update(Table& table, float deltaTime) {
     for (int step = 0; step < substeps; ++step) {
         std::vector<Ball>& balls = table.getBalls();
 
-        // 1. Integrasi posisi dan perlambatan gesekan kain meja
+        // Urutkan kontak meja dan jatuh menurut waktu di dalam substep.
         for (auto& ball : balls) {
             if (ball.isPocketed() || !ball.isMoving()) {
                 continue;
             }
 
-            ball.updatePosition(subDt);
+            advanceBall(table, ball, subDt);
+            if (ball.isPocketed()) continue;
 
             sf::Vector2f vel = ball.getVelocity() * dragFactor;
             float speedSq = vel.x * vel.x + vel.y * vel.y;
@@ -75,10 +81,7 @@ void PhysicsEngine::update(Table& table, float deltaTime) {
             }
         }
 
-        // 2. Pantulan terhadap cushion meja
-        resolveCushionCollisions(table);
-
-        // 3. Resolusi tumbukan antarbola (6 iterasi agar transfer momentum rack presisi)
+        // Enam iterasi menyelesaikan kontak berantai di rack.
         for (int iter = 0; iter < 6; ++iter) {
             resolveBallCollisions(table);
         }
@@ -89,9 +92,50 @@ void PhysicsEngine::update(Table& table, float deltaTime) {
     }
 }
 
+void PhysicsEngine::advanceBall(const Table& table, Ball& ball, float seconds) {
+    using namespace TableGeometry;
+    // Beberapa kontak dalam satu substep mungkin terjadi di antara dua jaw.
+    for (int contact = 0; contact < 4 && seconds > 0.f; ++contact) {
+        const auto start = ball.getPosition();
+        const auto velocity = ball.getVelocity();
+        const auto motion = velocity * seconds;
+        float time = 1.f;
+        sf::Vector2f normal;
+        const CushionSegment* hit = nullptr;
+        const PocketData* drop = nullptr;
+        for (const auto& edge : table.getCushions()) {
+            if (sweepCushion(edge, start, motion, ball.getRadius(), time, normal)) hit = &edge;
+        }
+        for (const auto& pocket : table.getPockets()) {
+            float dropTime = time;
+            if (sweepDrop(pocket, start, motion, ball.getRadius(), dropTime) && (!hit || dropTime < time)) {
+                time = dropTime;
+                drop = &pocket;
+            }
+        }
+        ball.setPosition(start + motion * time);
+        if (drop) {
+            captureBall(ball, *drop, unit(velocity));
+            return;
+        }
+        if (!hit) return;
+        ball.setPosition(ball.getPosition() + normal * contactSlop);
+        ball.setVelocity(velocity - normal * ((1.f + cushionRestitution) * dot(velocity, normal)));
+        if (hit->countsAsCushion) recordCushion(ball.getNumber());
+        seconds *= 1.f - time;
+    }
+}
+
+void PhysicsEngine::recordCushion(int number) {
+    if (firstContactRecorded) currentResult.cushionAfterFirstContact = true;
+    if (number >= 1 && number <= 15 && !breakCushionTouched[number]) {
+        breakCushionTouched[number] = true;
+        ++currentResult.numberedBallsHitCushionOnBreak;
+    }
+}
+
 void PhysicsEngine::resolveCushionCollisions(Table& table) {
-    using TableGeometry::dot;
-    const float cushionRestitution = 0.84f;
+    using namespace TableGeometry;
 
     for (auto& ball : table.getBalls()) {
         if (ball.isPocketed()) {
@@ -101,44 +145,27 @@ void PhysicsEngine::resolveCushionCollisions(Table& table) {
         sf::Vector2f pos = ball.getPosition();
         sf::Vector2f vel = ball.getVelocity();
         const float r = ball.getRadius();
-        bool hitCushion = false;
-
         for (const auto& segment : table.getCushions()) {
-            const auto edge = segment.end - segment.start;
-            const float u = dot(pos - segment.start, edge) / dot(edge, edge);
+            const auto nearest = closestPoint(segment, pos);
+            const auto offset = pos - nearest;
+            const float squared = dot(offset, offset);
+            if (squared >= r * r) continue;
             sf::Vector2f normal = segment.inward;
-            float distance;
-            if (u >= 0.0f && u <= 1.0f) {
-                distance = dot(pos - segment.start, normal);
-                if (distance <= -r || distance >= r) continue;
-            } else {
-                const auto offset = pos - (u < 0.0f ? segment.start : segment.end);
-                const float squared = dot(offset, offset);
-                if (squared >= r * r) continue;
+            float distance = dot(offset, normal);
+            if (nearest == segment.start || nearest == segment.end) {
                 distance = std::sqrt(squared);
                 if (distance > 0.0001f) normal = offset / distance;
             }
-            pos += normal * (r - distance);
+            pos += normal * (r - distance + contactSlop);
             const float approaching = dot(vel, normal);
             if (approaching < 0.0f) {
                 vel -= normal * ((1.0f + cushionRestitution) * approaching);
-                hitCushion = true;
+                if (segment.countsAsCushion) recordCushion(ball.getNumber());
             }
         }
 
         ball.setPosition(pos);
         ball.setVelocity(vel);
-        if (hitCushion) {
-            if (firstContactRecorded) {
-                currentResult.cushionAfterFirstContact = true;
-            }
-
-            int num = ball.getNumber();
-            if (num >= 1 && num <= 15 && !breakCushionTouched[num]) {
-                breakCushionTouched[num] = true;
-                ++currentResult.numberedBallsHitCushionOnBreak;
-            }
-        }
     }
 }
 
@@ -210,44 +237,40 @@ void PhysicsEngine::resolveBallCollisions(Table& table) {
     }
 }
 
+void PhysicsEngine::captureBall(Ball& ball, const PocketData& pocket, sf::Vector2f direction) {
+    const int number = ball.getNumber();
+    pocketEntries.push_back({number, pocket.pocketID, ball.getPosition(), direction});
+    ball.setPocketed(true);
+    ball.stop();
+    if (number == 0) {
+        currentResult.cueBallPocketed = true;
+    } else if (std::find(currentResult.pocketedBallNumbers.begin(), currentResult.pocketedBallNumbers.end(),
+                         number) == currentResult.pocketedBallNumbers.end()) {
+        currentResult.pocketedBallNumbers.push_back(number);
+    }
+}
+
 void PhysicsEngine::detectPocketedBalls(Table& table) {
-    using namespace TableGeometry;
-    const std::vector<PocketData>& pockets = table.getPockets();
-
     for (auto& ball : table.getBalls()) {
-        if (ball.isPocketed()) {
-            continue;
-        }
-
-        const sf::Vector2f pos = ball.getPosition();
-        for (const auto& pocket : pockets) {
-            const auto span = pocket.mouthB - pocket.mouthA;
-            const float width = std::sqrt(dot(span, span));
-            const float across = dot(pos - pocket.mouthA, span) / width;
-            const float depth = dot(pos - pocket.mouthA, pocket.outward);
-            const float radius = ball.getRadius();
-            const float outwardSpeed = dot(ball.getVelocity(), pocket.outward);
-            // Gesekan dapat menghentikan bola tepat setelah pusatnya melewati bibir.
-            const float dropDepth = ball.isMoving() ? DROP_DEPTH : 0.01f;
-            if (depth >= dropDepth && depth <= JAW_DEPTH && outwardSpeed >= 0.0f &&
-                across >= radius - 0.01f && across <= width - radius + 0.01f) {
-                auto direction = ball.getVelocity();
-                const float speed = std::sqrt(dot(direction, direction));
-                direction = speed > 0.01f ? direction / speed : pocket.outward;
-                pocketEntries.push_back({ball.getNumber(), pocket.pocketID, pos, direction});
-                ball.setPocketed(true);
-                ball.stop();
-
-                int num = ball.getNumber();
-                if (num == 0) {
-                    currentResult.cueBallPocketed = true;
-                } else {
-                    if (std::find(currentResult.pocketedBallNumbers.begin(),
-                                  currentResult.pocketedBallNumbers.end(),
-                                  num) == currentResult.pocketedBallNumbers.end()) {
-                        currentResult.pocketedBallNumbers.push_back(num);
-                    }
+        if (ball.isPocketed()) continue;
+        const auto position = ball.getPosition();
+        const auto velocity = ball.getVelocity();
+        const bool moving = ball.isMoving();
+        const auto direction = moving ? TableGeometry::unit(velocity) : sf::Vector2f();
+        for (const auto& pocket : table.getPockets()) {
+            if (!TableGeometry::inMouth(pocket, position)) continue;
+            if (moving) {
+                float time = 0.f;
+                if (TableGeometry::sweepDrop(pocket, position, direction, ball.getRadius(), time)) {
+                    captureBall(ball, pocket, direction);
+                    break;
                 }
+            }
+            if (TableGeometry::isInsideDropZone(pocket, position, ball.getRadius())) {
+                const auto entryDir = (moving && TableGeometry::dot(direction, pocket.outward) > 0.f)
+                                          ? direction
+                                          : pocket.outward;
+                captureBall(ball, pocket, entryDir);
                 break;
             }
         }

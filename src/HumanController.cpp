@@ -9,6 +9,15 @@ Penulis: Kelompok 9 - DPBO
 #include <algorithm>
 #include <cmath>
 
+namespace {
+    float wrapDeltaAngle(float delta) {
+        constexpr float PI = 3.14159265358979323846f;
+        while (delta > PI) delta -= 2.0f * PI;
+        while (delta < -PI) delta += 2.0f * PI;
+        return delta;
+    }
+}
+
 HumanController::HumanController(Cue* c, const Table* t)
     : cue(c),
       table(t),
@@ -17,6 +26,7 @@ HumanController::HumanController(Cue* c, const Table* t)
       dragStartPosition(0.0f, 0.0f),
       currentMousePosition(0.0f, 0.0f),
       dragSensitivity(1.0f),
+      lastPointerAngle(0.0f),
       currentDirection(1.0f, 0.0f),
       currentPower(0.0f),
       shotCommandReady(false) {
@@ -58,29 +68,30 @@ void HumanController::handleEvent(const sf::Event& event, const sf::Vector2f& lo
             return;
         }
 
-        if (dragMode == DragMode::AIM_TABLE) {
-            sf::Vector2f dir = logicalMousePosition - cueBall->getPosition();
-            float lenSq = dir.x * dir.x + dir.y * dir.y;
-            if (lenSq > 1.0f) {
-                currentDirection = dir / std::sqrt(lenSq);
-                cue->setAimDirection(currentDirection);
-            }
-        } else if (dragMode == DragMode::AIM_STICK) {
-            // Penyetelan sudut halus dari belakang bola (arah berlawanan posisi mouse ke cue ball)
-            sf::Vector2f dir = cueBall->getPosition() - logicalMousePosition;
-            float lenSq = dir.x * dir.x + dir.y * dir.y;
-            if (lenSq > 1.0f) {
-                currentDirection = dir / std::sqrt(lenSq);
+        if (dragMode == DragMode::AIM_TABLE || dragMode == DragMode::AIM_STICK) {
+            const sf::Vector2f rel = (dragMode == DragMode::AIM_TABLE)
+                ? (logicalMousePosition - cueBall->getPosition())
+                : (cueBall->getPosition() - logicalMousePosition);
+            const float lenSq = rel.x * rel.x + rel.y * rel.y;
+            if (lenSq > 4.0f) {
+                const float pointerAngle = std::atan2(rel.y, rel.x);
+                const float deltaAngle = wrapDeltaAngle(pointerAngle - lastPointerAngle);
+                lastPointerAngle = pointerAngle;
+
+                const sf::Vector2f baseDir = cue->getAimDirection();
+                const float currentAngle = std::atan2(baseDir.y, baseDir.x);
+                const float nextAngle = currentAngle + deltaAngle * dragSensitivity;
+                currentDirection = sf::Vector2f(std::cos(nextAngle), std::sin(nextAngle));
                 cue->setAimDirection(currentDirection);
             }
         } else if (dragMode == DragMode::POWER_BAR) {
-            // Arah dikunci selama power diatur; tarik ke bawah dari titik klik atau posisi bar
+            // Arah dikunci selama power diatur; posisi bar PWR tetap 1:1 dengan tinggi gauge (0-100%).
             const float barTop = 245.0f;
             const float barBottom = 515.0f;
             const float barHeight = barBottom - barTop;
 
             float clampedY = std::max(barTop, std::min(barBottom, logicalMousePosition.y));
-            float rawPercent = ((barBottom - clampedY) / barHeight) * 100.0f * dragSensitivity;
+            float rawPercent = ((barBottom - clampedY) / barHeight) * 100.0f;
             currentPower = std::max(0.0f, std::min(100.0f, rawPercent));
             cue->setPower(currentPower);
         }
@@ -98,7 +109,7 @@ void HumanController::handleEvent(const sf::Event& event, const sf::Vector2f& lo
 
                 const float barBottom = 515.0f;
                 const float barHeight = 270.0f;
-                float rawPercent = ((barBottom - y) / barHeight) * 100.0f * dragSensitivity;
+                float rawPercent = ((barBottom - y) / barHeight) * 100.0f;
                 currentPower = std::max(0.0f, std::min(100.0f, rawPercent));
                 cue->setPower(currentPower);
                 return;
@@ -115,10 +126,12 @@ void HumanController::handleEvent(const sf::Event& event, const sf::Vector2f& lo
                 dragMode = DragMode::AIM_STICK;
                 dragStartPosition = logicalMousePosition;
                 currentMousePosition = logicalMousePosition;
+                const sf::Vector2f rel = cueBall->getPosition() - logicalMousePosition;
+                lastPointerAngle = std::atan2(rel.y, rel.x);
                 return;
             }
 
-            // 3. Cek klik-tahan di dalam area meja (bidik langsung ke titik kursor)
+            // 3. Cek klik-tahan di dalam area meja (bidik langsung ke titik kursor lalu ikuti sensitivitas mouse)
             if (table->isInsidePlayableArea(logicalMousePosition)) {
                 isDragging = true;
                 dragMode = DragMode::AIM_TABLE;
@@ -130,6 +143,7 @@ void HumanController::handleEvent(const sf::Event& event, const sf::Vector2f& lo
                 if (lenSq > 1.0f) {
                     currentDirection = dir / std::sqrt(lenSq);
                     cue->setAimDirection(currentDirection);
+                    lastPointerAngle = std::atan2(dir.y, dir.x);
                 }
             }
         }

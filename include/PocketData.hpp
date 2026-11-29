@@ -16,6 +16,16 @@ struct PocketData {
     sf::Vector2f mouthA;
     sf::Vector2f mouthB;
     sf::Vector2f outward;
+    float shelfDepth{0.0f};
+    float shelfCurve{0.0f};
+    sf::Vector2f jawA;
+    sf::Vector2f jawB;
+    sf::Vector2f jawBackA;
+    sf::Vector2f jawBackB;
+    float holeRadius{0.0f};
+    float rimRadius{0.0f};
+    float backDepth{0.0f};
+    bool isSide{false};
 
     PocketData() = default;
     PocketData(int id, const sf::Vector2f& center, float radius)

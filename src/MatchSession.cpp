@@ -7,10 +7,33 @@ Penulis: Kelompok 9 - DPBO
 #include "MatchSession.hpp"
 #include "HumanController.hpp"
 #include "BotController.hpp"
+#include "StorageManager.hpp"
 #include "TableGeometry.hpp"
 #include <algorithm>
 #include <cmath>
+#include <ctime>
+#include <iomanip>
 #include <sstream>
+
+namespace {
+std::string currentLocalTimestamp() {
+    const std::time_t now = std::time(nullptr);
+    std::tm localTm {};
+#ifdef _WIN32
+    localtime_s(&localTm, &now);
+#else
+    localtime_r(&now, &localTm);
+#endif
+    std::ostringstream oss;
+    oss << std::setfill('0')
+        << (localTm.tm_year + 1900) << '-'
+        << std::setw(2) << (localTm.tm_mon + 1) << '-'
+        << std::setw(2) << localTm.tm_mday << ' '
+        << std::setw(2) << localTm.tm_hour << ':'
+        << std::setw(2) << localTm.tm_min;
+    return oss.str();
+}
+}
 
 MatchSession::MatchSession()
     : state(MatchState::SETUP),
@@ -20,13 +43,18 @@ MatchSession::MatchSession()
       remainingShotTime(30.0f),
       activeDuration(0.0f),
       isResultSaved(false),
-      isBreakShot(true) {
+      isBreakShot(true),
+      mouseSensitivity(1.0f),
+      storageManager(nullptr),
+      lastRecordSaveAttempted(false),
+      lastRecordSaveSucceeded(false) {
 }
 
 bool MatchSession::startMatch(const MatchConfig& cfg) {
     config = cfg;
     if (config.timeLimitSeconds <= 0) {
         config.unlimitedTime = true;
+        config.timeLimitSeconds = 0;
     }
 
     players[0] = Player(cfg.playerNames[0].empty() ? "Player 1" : cfg.playerNames[0]);
@@ -35,19 +63,25 @@ bool MatchSession::startMatch(const MatchConfig& cfg) {
     } else {
         players[1] = Player(cfg.playerNames[1].empty() ? "Player 2" : cfg.playerNames[1]);
     }
+    config.playerNames[0] = players[0].getName();
+    config.playerNames[1] = players[1].getName();
 
     rules.reset(config.gameType);
     table.initialize(config.gameType);
     cue.reset();
     physics.beginShot();
 
-    controllers[0] = std::unique_ptr<PlayerController>(new HumanController(&cue, &table));
+    auto* human0 = new HumanController(&cue, &table);
+    human0->setSensitivity(mouseSensitivity);
+    controllers[0] = std::unique_ptr<PlayerController>(human0);
     if (cfg.opponentType == OpponentType::BOT) {
         auto* botCtrl = new BotController(&table, &players[1], config.gameType);
         botCtrl->setRules(&rules);
         controllers[1] = std::unique_ptr<PlayerController>(botCtrl);
     } else {
-        controllers[1] = std::unique_ptr<PlayerController>(new HumanController(&cue, &table));
+        auto* human1 = new HumanController(&cue, &table);
+        human1->setSensitivity(mouseSensitivity);
+        controllers[1] = std::unique_ptr<PlayerController>(human1);
     }
 
     currentPlayerIndex = 0;
@@ -55,6 +89,10 @@ bool MatchSession::startMatch(const MatchConfig& cfg) {
     remainingShotTime = static_cast<float>(config.timeLimitSeconds);
     activeDuration = 0.0f;
     isResultSaved = false;
+    lastRecordSaveAttempted = false;
+    lastRecordSaveSucceeded = false;
+    lastRecordSaveError.clear();
+    lastMatchRecord = MatchRecord();
     isBreakShot = true;
     previousStateBeforePause = MatchState::AIMING;
     shotStartState = ShotStartState();
@@ -254,38 +292,38 @@ void MatchSession::submitShot(const ShotCommand& command) {
 void MatchSession::updateStatusBannerAfterShot() {
     if (lastRuleOutcome.matchFinished) {
         const int winIdx = (lastRuleOutcome.winnerIndex == 1) ? 1 : 0;
-        statusBannerText = "Pertandingan selesai! Pemenang: " + players[winIdx].getName();
         if (lastRuleOutcome.foulType == FoulType::POCKETED_8_EARLY ||
             (config.gameType == GameType::EIGHT_BALL && lastRuleOutcome.isFoul)) {
-            statusBannerText += " (lawan foul pada bola 8)";
+            statusBannerText = players[winIdx].getName() + " menang, lawan foul pada bola 8";
+        } else {
+            statusBannerText = "Pertandingan selesai, pemenang " + players[winIdx].getName();
         }
         return;
     }
 
     std::ostringstream ss;
     if (lastRuleOutcome.isFoul) {
-        ss << "FOUL (";
         switch (lastRuleOutcome.foulType) {
             case FoulType::SCRATCH:
-                ss << "Scratch";
+                ss << "Foul Scratch, Ball-in-Hand untuk ";
                 break;
             case FoulType::WRONG_BALL_FIRST:
-                ss << "Kontak pertama salah";
+                ss << "Foul kontak pertama salah, Ball-in-Hand untuk ";
                 break;
             case FoulType::NO_CUSHION:
-                ss << "Tidak menyentuh cushion";
+                ss << "Foul tidak menyentuh bantalan, Ball-in-Hand untuk ";
                 break;
             default:
-                ss << "Pelanggaran";
+                ss << "Foul pelanggaran, Ball-in-Hand untuk ";
                 break;
         }
-        ss << ") - Ball-in-Hand untuk " << players[currentPlayerIndex].getName();
+        ss << players[currentPlayerIndex].getName();
     } else if (lastRuleOutcome.retainTurn) {
         ss << players[currentPlayerIndex].getName() << " melanjutkan giliran";
         if (config.gameType == GameType::EIGHT_BALL && !rules.isTableOpen()) {
             const BallGroup g = players[currentPlayerIndex].getBallGroup();
-            if (g == BallGroup::SOLID) ss << " (Polos)";
-            else if (g == BallGroup::STRIPE) ss << " (Garis)";
+            if (g == BallGroup::SOLID) ss << ", Bola Polos";
+            else if (g == BallGroup::STRIPE) ss << ", Bola Bergaris";
         }
     } else {
         ss << "Giliran " << players[currentPlayerIndex].getName();
@@ -350,7 +388,8 @@ bool MatchSession::placeCueBall(const sf::Vector2f& position) {
 
 void MatchSession::pauseMatch() {
     if (state != MatchState::PAUSED && state != MatchState::FINISHED && state != MatchState::SETUP) {
-        previousStateBeforePause = state;
+        // Drag power yang dibatalkan saat jeda mengembalikan pemain ke fase membidik saat dilanjutkan.
+        previousStateBeforePause = (state == MatchState::POWER_SETTING) ? MatchState::AIMING : state;
         if (controllers[currentPlayerIndex]) {
             controllers[currentPlayerIndex]->cancelPendingInput();
         }
@@ -366,6 +405,33 @@ void MatchSession::resumeMatch() {
 
 void MatchSession::restartMatch() {
     startMatch(config);
+}
+
+void MatchSession::abortMatch() {
+    for (auto& ctrl : controllers) {
+        if (ctrl) ctrl->cancelPendingInput();
+    }
+    cue.reset();
+    state = MatchState::SETUP;
+    previousStateBeforePause = MatchState::AIMING;
+}
+
+bool MatchSession::rematch() {
+    return startMatch(config);
+}
+
+void MatchSession::setStorageManager(StorageManager* storage) {
+    storageManager = storage;
+}
+
+void MatchSession::setMouseSensitivity(float sensitivity) {
+    mouseSensitivity = std::max(0.2f, std::min(2.5f, sensitivity));
+    for (auto& ctrl : controllers) {
+        auto* human = dynamic_cast<HumanController*>(ctrl.get());
+        if (human) {
+            human->setSensitivity(mouseSensitivity);
+        }
+    }
 }
 
 void MatchSession::switchTurn() {
@@ -400,9 +466,58 @@ void MatchSession::handleTimeout() {
     }
 }
 
+std::string MatchSession::buildWinReasonText() const {
+    if (config.gameType == GameType::EIGHT_BALL) {
+        if (lastRuleOutcome.isFoul) {
+            if (lastRuleOutcome.foulType == FoulType::SCRATCH) {
+                return "Lawan melakukan scratch saat bola 8 masuk";
+            }
+            if (lastRuleOutcome.foulType == FoulType::POCKETED_8_EARLY) {
+                return "Lawan memasukkan bola 8 terlalu dini";
+            }
+            return "Lawan melakukan pelanggaran pada bola 8";
+        }
+        return "Bola 8 masuk secara sah";
+    }
+    return "Bola 9 masuk secara sah";
+}
+
 void MatchSession::finishMatch(int winnerIndex) {
     winnerPlayerIndex = (winnerIndex == 1) ? 1 : 0;
     state = MatchState::FINISHED;
+
+    for (auto& ctrl : controllers) {
+        if (ctrl) ctrl->cancelPendingInput();
+    }
+
+    if (!lastRecordSaveAttempted) {
+        lastRecordSaveAttempted = true;
+        lastMatchRecord = MatchRecord();
+        lastMatchRecord.matchId = storageManager ? storageManager->nextMatchId() : 1;
+        lastMatchRecord.dateTime = currentLocalTimestamp();
+        lastMatchRecord.gameType = config.gameType;
+        lastMatchRecord.opponentType = config.opponentType;
+        lastMatchRecord.playerNames = {{players[0].getName(), players[1].getName()}};
+        lastMatchRecord.winnerName = players[winnerPlayerIndex].getName();
+        lastMatchRecord.winReason = buildWinReasonText();
+        lastMatchRecord.pocketedCounts = {{players[0].getPocketedCount(), players[1].getPocketedCount()}};
+        lastMatchRecord.foulCounts = {{players[0].getFoulCount(), players[1].getFoulCount()}};
+        lastMatchRecord.shotCounts = {{players[0].getShotCount(), players[1].getShotCount()}};
+        lastMatchRecord.activeDurationSeconds = activeDuration;
+        lastMatchRecord.timeLimitSeconds = config.unlimitedTime ? 0 : config.timeLimitSeconds;
+
+        if (storageManager != nullptr && !isResultSaved) {
+            if (storageManager->saveMatchRecord(lastMatchRecord)) {
+                isResultSaved = true;
+                lastRecordSaveSucceeded = true;
+                lastRecordSaveError.clear();
+            } else {
+                isResultSaved = false;
+                lastRecordSaveSucceeded = false;
+                lastRecordSaveError = storageManager->getLastErrorMessage();
+            }
+        }
+    }
 }
 
 int MatchSession::getActivePlayerIndex() const {
@@ -454,12 +569,32 @@ float MatchSession::getRemainingShotTime() const {
     return remainingShotTime;
 }
 
+float MatchSession::getActiveDuration() const {
+    return activeDuration;
+}
+
 int MatchSession::getWinnerIndex() const {
     return winnerPlayerIndex;
 }
 
 const std::string& MatchSession::getStatusBannerText() const {
     return statusBannerText;
+}
+
+const MatchRecord& MatchSession::getLastMatchRecord() const {
+    return lastMatchRecord;
+}
+
+bool MatchSession::isResultSavedToStorage() const {
+    return isResultSaved;
+}
+
+bool MatchSession::didLastRecordSaveFail() const {
+    return lastRecordSaveAttempted && storageManager != nullptr && !lastRecordSaveSucceeded;
+}
+
+const std::string& MatchSession::getLastRecordSaveError() const {
+    return lastRecordSaveError;
 }
 
 std::vector<PocketEntry> MatchSession::takePocketEntries() {

@@ -1,31 +1,89 @@
 /*
 Program: YouKnowBall
-Deskripsi: Implementasi siklus hidup aplikasi, penanganan event window, pemetaan koordinat 16:9, dan loop utama
+Deskripsi: Implementasi siklus hidup aplikasi, penanganan event window, pemetaan koordinat 16:9, dan koordinasi layanan
 Penulis: Kelompok 9 - DPBO
 */
 
 #include "GameApp.hpp"
 #include "ScreenManager.hpp"
+#include <algorithm>
 #include <iostream>
 
 GameApp::GameApp()
-    : running(false) {
+    : running(false),
+      activeDisplayMode(DisplayMode::WINDOWED),
+      lastWindowedSize(1280, 720) {
 }
 
 GameApp::~GameApp() = default;
 
-bool GameApp::initialize() {
-    currentSettings.displayMode = DisplayMode::WINDOWED;
-    currentSettings.windowSize = sf::Vector2u(1280, 720);
-
-    window.create(sf::VideoMode(currentSettings.windowSize.x, currentSettings.windowSize.y),
-                  "YouKnowBall",
-                  sf::Style::Default);
+void GameApp::createWindowForMode(DisplayMode mode, sf::Vector2u windowedSize) {
+    if (mode == DisplayMode::FULLSCREEN) {
+        sf::VideoMode desktop = sf::VideoMode::getDesktopMode();
+        if (desktop.width < 640 || desktop.height < 360) {
+            desktop = sf::VideoMode(1280, 720);
+        }
+        window.create(desktop, "YouKnowBall", sf::Style::Fullscreen);
+        activeDisplayMode = DisplayMode::FULLSCREEN;
+    } else {
+        const unsigned int w = std::max(640u, windowedSize.x);
+        const unsigned int h = std::max(360u, windowedSize.y);
+        window.create(sf::VideoMode(w, h), "YouKnowBall", sf::Style::Default);
+        activeDisplayMode = DisplayMode::WINDOWED;
+        lastWindowedSize = sf::Vector2u(w, h);
+    }
     window.setFramerateLimit(60);
 #ifdef YKB_DEBUG
     window.setKeyRepeatEnabled(false);
 #endif
+    updateViewportForCurrentWindow();
+}
 
+void GameApp::updateViewportForCurrentWindow() {
+    sf::Vector2u sz = window.getSize();
+    float w = static_cast<float>(sz.x);
+    float h = static_cast<float>(sz.y);
+
+    if (h <= 0.0f) {
+        h = 1.0f;
+    }
+
+    const float targetRatio = 1280.0f / 720.0f;
+    const float currentRatio = w / h;
+
+    float viewX = 0.0f;
+    float viewY = 0.0f;
+    float viewWidth = 1.0f;
+    float viewHeight = 1.0f;
+
+    if (currentRatio > targetRatio) {
+        viewWidth = targetRatio / currentRatio;
+        viewX = (1.0f - viewWidth) * 0.5f;
+    } else if (currentRatio < targetRatio) {
+        viewHeight = currentRatio / targetRatio;
+        viewY = (1.0f - viewHeight) * 0.5f;
+    }
+
+    sf::FloatRect letterboxViewport(viewX, viewY, viewWidth, viewHeight);
+    sf::View view(sf::FloatRect(0.0f, 0.0f, 1280.0f, 720.0f));
+    view.setViewport(letterboxViewport);
+    window.setView(view);
+
+    if (screenManager) {
+        screenManager->setViewport(letterboxViewport);
+    }
+}
+
+bool GameApp::initialize() {
+    storageManager.loadSettings(currentSettings);
+    lastWindowedSize = currentSettings.windowSize;
+    audioManager.initialize();
+    audioManager.applySettings(currentSettings);
+
+    matchSession.setStorageManager(&storageManager);
+    matchSession.setMouseSensitivity(currentSettings.mouseSensitivity);
+
+    createWindowForMode(currentSettings.displayMode, lastWindowedSize);
 
     try {
         screenManager = std::unique_ptr<ScreenManager>(new ScreenManager(matchSession));
@@ -34,8 +92,19 @@ bool GameApp::initialize() {
         return false;
     }
 
-    applyDisplaySettings(currentSettings);
+    screenManager->configureServices(
+        &storageManager,
+        &audioManager,
+        &currentSettings,
+        [this](const AppSettings& updated, std::string& errorOut) {
+            return applyAndSaveSettings(updated, errorOut);
+        },
+        [this]() {
+            shutdown();
+        }
+    );
 
+    updateViewportForCurrentWindow();
     running = true;
     return true;
 }
@@ -67,6 +136,8 @@ sf::Vector2f GameApp::mapEventToLogicalCoords(const sf::Event& event) const {
     } else if (event.type == sf::Event::MouseButtonPressed ||
                event.type == sf::Event::MouseButtonReleased) {
         pixelPosition = sf::Vector2i(event.mouseButton.x, event.mouseButton.y);
+    } else if (event.type == sf::Event::MouseWheelScrolled) {
+        pixelPosition = sf::Vector2i(event.mouseWheelScroll.x, event.mouseWheelScroll.y);
     } else {
         pixelPosition = sf::Mouse::getPosition(window);
     }
@@ -79,10 +150,16 @@ void GameApp::processEvents() {
 
     while (window.pollEvent(event)) {
         if (event.type == sf::Event::Closed) {
-            running = false;
-            window.close();
+            // Menutup jendela tidak menyimpan pertandingan yang belum selesai.
+            shutdown();
+            return;
         } else if (event.type == sf::Event::Resized) {
-            applyDisplaySettings(currentSettings);
+            if (activeDisplayMode == DisplayMode::WINDOWED &&
+                event.size.width >= 320 && event.size.height >= 180) {
+                lastWindowedSize = sf::Vector2u(event.size.width, event.size.height);
+                currentSettings.windowSize = lastWindowedSize;
+            }
+            updateViewportForCurrentWindow();
         } else if (screenManager) {
             sf::Vector2f logicalMousePosition = mapEventToLogicalCoords(event);
             screenManager->handleEvent(event, logicalMousePosition);
@@ -107,46 +184,52 @@ void GameApp::render() {
 }
 
 void GameApp::applyDisplaySettings(const AppSettings& settings) {
+    const DisplayMode previousMode = activeDisplayMode;
+    if (previousMode == DisplayMode::WINDOWED && window.isOpen()) {
+        const sf::Vector2u currentSz = window.getSize();
+        if (currentSz.x >= 640 && currentSz.y >= 360) {
+            lastWindowedSize = currentSz;
+        }
+    }
+
     currentSettings = settings;
+    currentSettings.windowSize = lastWindowedSize;
+    audioManager.applySettings(currentSettings);
+    matchSession.setMouseSensitivity(currentSettings.mouseSensitivity);
 
-    sf::Vector2u sz = window.getSize();
-    float w = static_cast<float>(sz.x);
-    float h = static_cast<float>(sz.y);
-
-    if (h <= 0.0f) {
-        h = 1.0f;
+    if (window.isOpen() && currentSettings.displayMode != previousMode) {
+        createWindowForMode(currentSettings.displayMode, lastWindowedSize);
+    } else if (window.isOpen()) {
+        updateViewportForCurrentWindow();
     }
+}
 
-    const float targetRatio = 1280.0f / 720.0f;
-    const float currentRatio = w / h;
-
-    float viewX = 0.0f;
-    float viewY = 0.0f;
-    float viewWidth = 1.0f;
-    float viewHeight = 1.0f;
-
-    if (currentRatio > targetRatio) {
-        viewWidth = targetRatio / currentRatio;
-        viewX = (1.0f - viewWidth) * 0.5f;
-    } else if (currentRatio < targetRatio) {
-        viewHeight = currentRatio / targetRatio;
-        viewY = (1.0f - viewHeight) * 0.5f;
+bool GameApp::applyAndSaveSettings(const AppSettings& settings, std::string& errorOut) {
+    errorOut.clear();
+    applyDisplaySettings(settings);
+    if (!storageManager.saveSettings(currentSettings)) {
+        errorOut = storageManager.getLastErrorMessage();
+        return false;
     }
-
-    sf::FloatRect letterboxViewport(viewX, viewY, viewWidth, viewHeight);
-
-    sf::View view(sf::FloatRect(0.0f, 0.0f, 1280.0f, 720.0f));
-    view.setViewport(letterboxViewport);
-    window.setView(view);
-
-    if (screenManager) {
-        screenManager->setViewport(letterboxViewport);
-    }
+    return true;
 }
 
 void GameApp::shutdown() {
     running = false;
+    audioManager.stopMusic();
     if (window.isOpen()) {
         window.close();
     }
+}
+
+const AppSettings& GameApp::getCurrentSettings() const {
+    return currentSettings;
+}
+
+StorageManager& GameApp::getStorageManager() {
+    return storageManager;
+}
+
+AudioManager& GameApp::getAudioManager() {
+    return audioManager;
 }

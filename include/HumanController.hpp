@@ -30,6 +30,7 @@ private:
     sf::Vector2f dragStartPosition;
     sf::Vector2f currentMousePosition;
     float dragSensitivity;
+    float lastPointerAngle;
     sf::Vector2f currentDirection;
     float currentPower;
 

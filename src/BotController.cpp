@@ -129,8 +129,7 @@ ShotCommand BotController::chooseShot(const Table& tbl, const Player& bot, GameT
         const float targetR = target->getRadius();
 
         for (const auto& pocket : pockets) {
-            // Memakai titik tengah mulut pocket sesuai handoff geometri Minggu 12
-            const sf::Vector2f aimPocket = TableGeometry::mouthCenter(pocket);
+            const sf::Vector2f aimPocket = TableGeometry::dropCenter(pocket);
             sf::Vector2f toPocket = aimPocket - targetPos;
             const float distToPocket = std::sqrt(toPocket.x * toPocket.x + toPocket.y * toPocket.y);
             if (distToPocket < 1.0f) {
@@ -218,7 +217,7 @@ sf::Vector2f BotController::chooseBallInHandPosition(const Table& tbl, const Pla
         if (target && !target->isPocketed()) {
             const sf::Vector2f targetPos = target->getPosition();
             for (const auto& pocket : tbl.getPockets()) {
-                const sf::Vector2f aimPocket = TableGeometry::mouthCenter(pocket);
+                const sf::Vector2f aimPocket = TableGeometry::dropCenter(pocket);
                 sf::Vector2f toPocket = aimPocket - targetPos;
                 const float len = std::sqrt(toPocket.x * toPocket.x + toPocket.y * toPocket.y);
                 if (len < 1.0f) {
