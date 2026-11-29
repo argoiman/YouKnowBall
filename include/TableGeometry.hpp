@@ -54,6 +54,11 @@ namespace TableGeometry {
         sf::Vector2f end;
         sf::Vector2f inward;
         bool countsAsCushion{true};
+
+        CushionSegment() = default;
+        CushionSegment(const sf::Vector2f& s, const sf::Vector2f& e,
+                       const sf::Vector2f& in, bool counts = true)
+            : start(s), end(e), inward(in), countsAsCushion(counts) {}
     };
 
     inline sf::Vector2f mouthCenter(const PocketData& pocket) {
