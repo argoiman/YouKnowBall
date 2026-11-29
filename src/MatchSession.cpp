@@ -19,11 +19,9 @@ namespace {
 std::string currentLocalTimestamp() {
     const std::time_t now = std::time(nullptr);
     std::tm localTm {};
-#ifdef _WIN32
-    localtime_s(&localTm, &now);
-#else
-    localtime_r(&now, &localTm);
-#endif
+    if (const std::tm* tmPtr = std::localtime(&now)) {
+        localTm = *tmPtr;
+    }
     std::ostringstream oss;
     oss << std::setfill('0')
         << (localTm.tm_year + 1900) << '-'
@@ -45,6 +43,14 @@ MatchSession::MatchSession()
       isResultSaved(false),
       isBreakShot(true),
       mouseSensitivity(1.0f),
+      pendingBotShot(),
+      botPreparationStage(BotPreparationStage::NONE),
+      botPreparationTimer(0.0f),
+      botAimDuration(0.8f),
+      botPowerDuration(0.6f),
+      botStrikeDuration(0.16f),
+      botStartDirection(1.0f, 0.0f),
+      botStartPower(0.0f),
       storageManager(nullptr),
       lastRecordSaveAttempted(false),
       lastRecordSaveSucceeded(false) {
@@ -94,8 +100,16 @@ bool MatchSession::startMatch(const MatchConfig& cfg) {
     lastRecordSaveError.clear();
     lastMatchRecord = MatchRecord();
     isBreakShot = true;
-    previousStateBeforePause = MatchState::AIMING;
-    shotStartState = ShotStartState();
+	previousStateBeforePause = MatchState::AIMING;
+
+	// Reset animasi persiapan tembakan bot
+	pendingBotShot = ShotCommand();
+	botPreparationStage = BotPreparationStage::NONE;
+	botPreparationTimer = 0.0f;
+	botStartDirection = sf::Vector2f(1.0f, 0.0f);
+	botStartPower = 0.0f;
+
+	shotStartState = ShotStartState();
     lastShotResult = ShotResult();
     lastRuleOutcome = RuleOutcome();
     statusBannerText = "Break shot: " + players[0].getName();
@@ -166,16 +180,117 @@ void MatchSession::update(float deltaTime) {
         return;
     }
 
-    if (state == MatchState::AIMING || state == MatchState::POWER_SETTING) {
-        PlayerController* ctrl = controllers[currentPlayerIndex].get();
-        if (ctrl) {
-            ctrl->update(deltaTime);
-            if (ctrl->hasShotCommand()) {
-                ShotCommand cmd = ctrl->consumeShotCommand();
-                submitShot(cmd);
-            }
-        }
-    } else if (state == MatchState::SIMULATING) {
+		if (state == MatchState::AIMING || state == MatchState::POWER_SETTING) {
+		
+		    // Jika bot sedang melakukan persiapan tembakan
+		    if (botPreparationStage != BotPreparationStage::NONE) {
+		        botPreparationTimer += deltaTime;
+		
+		        // Tahap 1: Bot mengatur arah cue stick
+		        if (botPreparationStage == BotPreparationStage::AIMING) {
+		
+		            float progress = std::min(
+		                botPreparationTimer / botAimDuration, 1.0f
+		            );
+		
+		            sf::Vector2f targetDirection = pendingBotShot.direction;
+		
+		            // Interpolasi arah dari posisi awal ke arah target
+		            sf::Vector2f direction =
+		                botStartDirection * (1.0f - progress) +
+		                targetDirection * progress;
+		
+		            // Normalisasi arah agar panjang vektor tetap 1
+		            float length = std::sqrt(
+		                direction.x * direction.x +
+		                direction.y * direction.y
+		            );
+		
+		            if (length > 0.0001f) {
+		                direction.x /= length;
+		                direction.y /= length;
+		            }
+		
+		            cue.setAimDirection(direction);
+		
+		            // Jika animasi arah selesai, lanjut ke pengaturan power
+		            if (progress >= 1.0f) {
+		                botPreparationStage = BotPreparationStage::POWERING;
+		                botPreparationTimer = 0.0f;
+		                botStartPower = cue.getPower();
+		            }
+		        }
+		
+		        // Tahap 2: Bot menarik cue stick sesuai power
+		        else if (botPreparationStage == BotPreparationStage::POWERING) {
+		
+		            float progress = std::min(
+		                botPreparationTimer / botPowerDuration, 1.0f
+		            );
+		
+		            float currentPower = botStartPower +
+		                (pendingBotShot.power - botStartPower) * progress;
+		
+		            cue.setPower(currentPower);
+		
+		            // Jika power sudah sesuai, lanjutkan gerakan cue ke depan.
+		            if (progress >= 1.0f) {
+		                botPreparationStage = BotPreparationStage::STRIKING;
+		                botPreparationTimer = 0.0f;
+		            }
+		        }
+		
+		        // Tahap 3: Cue bergerak maju untuk memukul cue ball.
+		        else if (botPreparationStage == BotPreparationStage::STRIKING) {
+		
+		            float progress = std::min(
+		                botPreparationTimer / botStrikeDuration, 1.0f
+		            );
+		
+		            float currentPower = pendingBotShot.power * (1.0f - progress);
+		            cue.setPower(currentPower);
+		
+		            if (progress >= 1.0f) {
+		                ShotCommand finalShot = pendingBotShot;
+		
+		                botPreparationStage = BotPreparationStage::NONE;
+		                botPreparationTimer = 0.0f;
+		
+		                submitShot(finalShot);
+		            }
+		        }
+		    }
+		
+		    // Jika belum ada animasi, jalankan controller seperti biasa
+		    else {
+		        PlayerController* ctrl = controllers[currentPlayerIndex].get();
+		
+		        if (ctrl) {
+		            ctrl->update(deltaTime);
+		
+		            if (ctrl->hasShotCommand()) {
+		                ShotCommand cmd = ctrl->consumeShotCommand();
+		
+		                // Jika yang bermain adalah bot, mulai animasi persiapan
+		                if (isBotTurn() && cmd.isValid) {
+		                    pendingBotShot = cmd;
+		
+		                    botStartDirection = cue.getAimDirection();
+		                    botStartPower = cue.getPower();
+		
+		                    botPreparationTimer = 0.0f;
+		                    botPreparationStage = BotPreparationStage::AIMING;
+		                }
+		
+		                // Jika pemain manusia, langsung gunakan mekanisme lama
+		                else {
+		                    submitShot(cmd);
+		                }
+		            }
+		        }
+		    }
+		
+		} else if (state == MatchState::SIMULATING) {
         physics.update(table, deltaTime);
 
         if (physics.areAllBallsStopped(table)) {
@@ -607,6 +722,10 @@ bool MatchSession::isSettingPower() const {
 
 bool MatchSession::isBotTurn() const {
     return config.opponentType == OpponentType::BOT && currentPlayerIndex == 1;
+}
+
+bool MatchSession::isBotPreparingShot() const {
+    return botPreparationStage != BotPreparationStage::NONE;
 }
 
 #ifdef YKB_DEBUG

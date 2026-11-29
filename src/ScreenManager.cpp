@@ -2703,11 +2703,11 @@ void ScreenManager::drawGameplayScene(sf::RenderTarget& target, bool interactive
     }
 
     if ((matchSession.getState() == MatchState::AIMING ||
-         matchSession.getState() == MatchState::POWER_SETTING) &&
-        !matchSession.isBotTurn()) {
-        RenderHelpers::drawAimGuideline(target, matchSession.getTable(), matchSession.getCue());
-        RenderHelpers::drawCueStick(target, matchSession.getTable(), matchSession.getCue());
-    }
+     matchSession.getState() == MatchState::POWER_SETTING) &&
+    (!matchSession.isBotTurn() || matchSession.isBotPreparingShot())) {
+    RenderHelpers::drawAimGuideline(target, matchSession.getTable(), matchSession.getCue());
+    RenderHelpers::drawCueStick(target, matchSession.getTable(), matchSession.getCue());
+	}
 
     RenderHelpers::drawHeaderHUD(target, matchSession, fontBold, fontRegular, ballTextures,
                                  mousePosition, pressedControl == RenderHelpers::GAME_PAUSE_ID,

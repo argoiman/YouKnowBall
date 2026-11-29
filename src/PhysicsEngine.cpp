@@ -10,14 +10,14 @@ Penulis: Kelompok 9 - DPBO
 #include <cmath>
 
 namespace {
-constexpr float cushionRestitution = 0.84f;
+constexpr float cushionRestitution = 0.88f;
 constexpr float contactSlop = 0.005f;
 }
 
 PhysicsEngine::PhysicsEngine()
-    : frictionCoefficient(0.55f),
-      restitution(0.95f),
-      stopThreshold(5.0f),
+    : frictionCoefficient(0.30f),
+      restitution(0.97f),
+      stopThreshold(3.0f),
       substepDuration(1.0f / 960.0f),
       firstContactRecorded(false) {
     breakCushionTouched.fill(false);
@@ -49,7 +49,7 @@ void PhysicsEngine::update(Table& table, float deltaTime) {
     substepDuration = subDt;
 
     // Rolling resistance meja biliar standar (~0.30 m/s^2 pada skala 378 px/m)
-    const float rollingDecel = 115.0f;
+    const float rollingDecel = 85.0f;
     const float dragFactor = std::exp(-frictionCoefficient * subDt);
 
     for (int step = 0; step < substeps; ++step) {
