@@ -26,7 +26,14 @@ class StorageManager;
 
 class MatchSession {
 private:
-    MatchConfig config;
+    enum class BotPreparationStage {
+    	NONE,
+    	AIMING,
+    	POWERING,
+        STRIKING
+    };
+    
+	MatchConfig config;
     MatchState state;
     MatchState previousStateBeforePause;
     std::array<Player, 2> players;
@@ -38,6 +45,16 @@ private:
     bool isResultSaved;
     bool isBreakShot;
     float mouseSensitivity;
+    
+	// Pengaturan animasi persiapan tembakan Bot Easy
+    ShotCommand pendingBotShot;
+    BotPreparationStage botPreparationStage;
+    float botPreparationTimer;
+    float botAimDuration;
+    float botPowerDuration;
+    float botStrikeDuration;
+    sf::Vector2f botStartDirection;
+    float botStartPower;
 
     StorageManager* storageManager;
     MatchRecord lastMatchRecord;
@@ -103,6 +120,7 @@ public:
     std::vector<PocketEntry> takePocketEntries();
     bool isSettingPower() const;
     bool isBotTurn() const;
+    bool isBotPreparingShot() const;
 #ifdef YKB_DEBUG
     void applyDebugGroups();
 #endif
