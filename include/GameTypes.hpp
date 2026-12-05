@@ -64,7 +64,9 @@ enum class SoundType {
     CUSHION_HIT,
     BALL_POCKETED,
     CUE_HIT,
-    UI_CLICK
+    UI_CLICK,
+    UI_CHANGE,
+    PLAYER_TURN
 };
 
 #endif // GAME_TYPES_HPP

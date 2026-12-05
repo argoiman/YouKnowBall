@@ -26,8 +26,8 @@ struct MatchConfig {
 #ifndef APP_SETTINGS_STRUCT_DEFINED
 #define APP_SETTINGS_STRUCT_DEFINED
 struct AppSettings {
-    float musicVolume = 70.0f;
-    float sfxVolume = 85.0f;
+    float musicVolume = 25.0f;
+    float sfxVolume = 75.0f;
     float mouseSensitivity = 1.0f;
     DisplayMode displayMode = DisplayMode::WINDOWED;
     sf::Vector2u windowSize{1280, 720};
