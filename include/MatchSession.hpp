@@ -23,6 +23,7 @@ Penulis: Kelompok 9 - DPBO
 #include "PlayerController.hpp"
 
 class StorageManager;
+class AudioManager;
 
 class MatchSession {
 private:
@@ -57,6 +58,8 @@ private:
     float botStartPower;
 
     StorageManager* storageManager;
+    AudioManager* audioManager;
+    std::vector<PocketEntry> pendingPocketEntries;
     MatchRecord lastMatchRecord;
     bool lastRecordSaveAttempted;
     bool lastRecordSaveSucceeded;
@@ -96,8 +99,9 @@ public:
     const Player& getActivePlayer() const;
     const MatchConfig& getConfig() const;
 
-    // Accessor & technical wiring untuk UI, aturan, penyimpanan, dan integrasi
+    // Accessor & technical wiring untuk UI, aturan, penyimpanan, audio, dan integrasi
     void setStorageManager(StorageManager* storage);
+    void setAudioManager(AudioManager* audio);
     void setMouseSensitivity(float sensitivity);
     void abortMatch();
     bool rematch();

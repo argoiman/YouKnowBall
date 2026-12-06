@@ -94,6 +94,7 @@ private:
     void openSettingsFrom(ScreenType origin);
     void openPauseMenu();
     void resumeFromPause();
+    void syncMusicForScreen() const;
 
     void handleMainMenuEvent(const sf::Event& event, sf::Vector2f mouse, bool inBounds);
     void handleSetupEvent(const sf::Event& event, sf::Vector2f mouse, bool inBounds);

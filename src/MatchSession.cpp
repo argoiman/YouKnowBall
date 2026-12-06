@@ -8,6 +8,7 @@ Penulis: Kelompok 9 - DPBO
 #include "HumanController.hpp"
 #include "BotController.hpp"
 #include "StorageManager.hpp"
+#include "AudioManager.hpp"
 #include "TableGeometry.hpp"
 #include <algorithm>
 #include <cmath>
@@ -52,6 +53,7 @@ MatchSession::MatchSession()
       botStartDirection(1.0f, 0.0f),
       botStartPower(0.0f),
       storageManager(nullptr),
+      audioManager(nullptr),
       lastRecordSaveAttempted(false),
       lastRecordSaveSucceeded(false) {
 }
@@ -112,6 +114,11 @@ bool MatchSession::startMatch(const MatchConfig& cfg) {
 	shotStartState = ShotStartState();
     lastShotResult = ShotResult();
     lastRuleOutcome = RuleOutcome();
+    pendingPocketEntries.clear();
+    if (audioManager) {
+        audioManager->clearPendingGameplaySfx();
+        audioManager->stopRolling();
+    }
     statusBannerText = "Break shot: " + players[0].getName();
     state = MatchState::AIMING;
     return true;
@@ -293,6 +300,120 @@ void MatchSession::update(float deltaTime) {
 		} else if (state == MatchState::SIMULATING) {
         physics.update(table, deltaTime);
 
+        if (audioManager) {
+            const auto impacts = physics.takeCollisionEvents();
+            if (impacts.size() == 1) {
+                const auto& ev = impacts[0];
+                const float speedNorm = ev.isBallCollision
+                    ? std::max(0.0f, std::min(1.0f, (ev.impactSpeed - 20.0f) / 1430.0f))
+                    : std::max(0.0f, std::min(1.0f, (ev.impactSpeed - 22.0f) / 1328.0f));
+                audioManager->playSfxAt(
+                    ev.isBallCollision ? SoundType::BALL_COLLISION : SoundType::CUSHION_HIT,
+                    speedNorm, ev.posX, 0.0f);
+            } else if (!impacts.empty()) {
+                std::vector<std::size_t> order(impacts.size());
+                float minOffset = impacts[0].substepOffsetSeconds;
+                for (std::size_t i = 0; i < impacts.size(); ++i) {
+                    order[i] = i;
+                    minOffset = std::min(minOffset, impacts[i].substepOffsetSeconds);
+                }
+                std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+                    const float diff = impacts[a].substepOffsetSeconds - impacts[b].substepOffsetSeconds;
+                    if (std::abs(diff) > 0.0001f) return diff < 0.0f;
+                    return impacts[a].impactSpeed > impacts[b].impactSpeed;
+                });
+
+                int ballBurstIndex = 0;
+                for (std::size_t oi = 0; oi < order.size(); ++oi) {
+                    const auto& ev = impacts[order[oi]];
+                    const float speedNorm = ev.isBallCollision
+                        ? std::max(0.0f, std::min(1.0f, (ev.impactSpeed - 20.0f) / 1430.0f))
+                        : std::max(0.0f, std::min(1.0f, (ev.impactSpeed - 22.0f) / 1328.0f));
+                    float delay = std::max(0.0f, ev.substepOffsetSeconds - minOffset);
+                    if (ev.isBallCollision) {
+                        if (ballBurstIndex >= 10) {
+                            continue;
+                        }
+                        delay = std::min(0.026f, delay + static_cast<float>(ballBurstIndex) * 0.0034f);
+                        ++ballBurstIndex;
+                    }
+                    audioManager->playSfxAt(
+                        ev.isBallCollision ? SoundType::BALL_COLLISION : SoundType::CUSHION_HIT,
+                        speedNorm, ev.posX, delay);
+                }
+            }
+        } else {
+            physics.takeCollisionEvents();
+        }
+
+        const auto newPockets = physics.takePocketEntries();
+        const auto pocketSounds = physics.takePocketSoundEvents();
+        for (std::size_t i = 0; i < newPockets.size(); ++i) {
+            pendingPocketEntries.push_back(newPockets[i]);
+            if (audioManager) {
+                float pocketIntensity = 0.65f;
+                float pocketPosX = newPockets[i].position.x;
+                if (i < pocketSounds.size()) {
+                    pocketIntensity = std::max(0.0f, std::min(1.0f, (pocketSounds[i].entrySpeed - 60.0f) / 1290.0f));
+                    pocketPosX = pocketSounds[i].posX;
+                }
+                audioManager->playSfxAt(SoundType::BALL_POCKETED, pocketIntensity, pocketPosX, 0.0f);
+            }
+        }
+
+        if (audioManager) {
+            AudioManager::RollingSnapshot rollSnap;
+            const auto& balls = table.getBalls();
+            float sumSpeedSq = 0.0f;
+            float weightSum = 0.0f;
+            float weightedX = 0.0f;
+            float leftWeight = 0.0f, leftX = 0.0f;
+            float rightWeight = 0.0f, rightX = 0.0f;
+            float minX = 1e9f, maxX = -1e9f;
+
+            for (std::size_t i = 0; i < balls.size(); ++i) {
+                if (balls[i].isPocketed() || !balls[i].isMoving()) {
+                    continue;
+                }
+                const sf::Vector2f v = balls[i].getVelocity();
+                const float spd = std::sqrt(v.x * v.x + v.y * v.y);
+                if (spd < 4.0f) {
+                    continue;
+                }
+                const float bx = balls[i].getPosition().x;
+                ++rollSnap.movingBallCount;
+                sumSpeedSq += spd * spd;
+                rollSnap.maxSpeed = std::max(rollSnap.maxSpeed, spd);
+                weightSum += spd;
+                weightedX += bx * spd;
+                minX = std::min(minX, bx);
+                maxX = std::max(maxX, bx);
+                if (bx < 640.0f) {
+                    leftWeight += spd;
+                    leftX += bx * spd;
+                } else {
+                    rightWeight += spd;
+                    rightX += bx * spd;
+                }
+            }
+
+            if (rollSnap.movingBallCount > 0 && weightSum > 0.001f) {
+                rollSnap.rmsSpeed = std::sqrt(sumSpeedSq / static_cast<float>(rollSnap.movingBallCount));
+                rollSnap.primaryPosX = weightedX / weightSum;
+                if (rollSnap.movingBallCount >= 2) {
+                    rollSnap.spreadRatio = std::max(0.0f, std::min(1.0f, (maxX - minX) / 560.0f));
+                    if (leftWeight > 0.001f && rightWeight > 0.001f) {
+                        rollSnap.secondaryPosX = (rollSnap.primaryPosX < 640.0f)
+                            ? (rightX / rightWeight)
+                            : (leftX / leftWeight);
+                    } else {
+                        rollSnap.secondaryPosX = (rollSnap.primaryPosX < 640.0f) ? maxX : minX;
+                    }
+                }
+            }
+            audioManager->updateRolling(rollSnap, deltaTime);
+        }
+
         if (physics.areAllBallsStopped(table)) {
             lastShotResult = physics.getShotResult();
             const int shooterIdx = shotStartState.activePlayerIndex;
@@ -398,6 +519,11 @@ void MatchSession::submitShot(const ShotCommand& command) {
     players[currentPlayerIndex].addShot();
     physics.beginShot();
     physics.applyCueImpulse(*cueBall, impulse);
+
+    if (audioManager) {
+        const float intensity = std::max(0.0f, std::min(1.0f, command.power / 100.0f));
+        audioManager->playSfxAt(SoundType::CUE_HIT, intensity, cueBall->getPosition().x, 0.0f);
+    }
 
     cue.setPower(0.0f);
     state = MatchState::SIMULATING;
@@ -508,6 +634,9 @@ void MatchSession::pauseMatch() {
         if (controllers[currentPlayerIndex]) {
             controllers[currentPlayerIndex]->cancelPendingInput();
         }
+        if (audioManager) {
+            audioManager->setRollingPaused(true);
+        }
         state = MatchState::PAUSED;
     }
 }
@@ -515,6 +644,9 @@ void MatchSession::pauseMatch() {
 void MatchSession::resumeMatch() {
     if (state == MatchState::PAUSED) {
         state = previousStateBeforePause;
+        if (audioManager) {
+            audioManager->setRollingPaused(false);
+        }
     }
 }
 
@@ -526,6 +658,15 @@ void MatchSession::abortMatch() {
     for (auto& ctrl : controllers) {
         if (ctrl) ctrl->cancelPendingInput();
     }
+    pendingBotShot = ShotCommand();
+    botPreparationStage = BotPreparationStage::NONE;
+    botPreparationTimer = 0.0f;
+    pendingPocketEntries.clear();
+    if (audioManager) {
+        audioManager->clearPendingGameplaySfx();
+        audioManager->stopRolling();
+    }
+    physics.beginShot();
     cue.reset();
     state = MatchState::SETUP;
     previousStateBeforePause = MatchState::AIMING;
@@ -539,6 +680,10 @@ void MatchSession::setStorageManager(StorageManager* storage) {
     storageManager = storage;
 }
 
+void MatchSession::setAudioManager(AudioManager* audio) {
+    audioManager = audio;
+}
+
 void MatchSession::setMouseSensitivity(float sensitivity) {
     mouseSensitivity = std::max(0.2f, std::min(2.5f, sensitivity));
     for (auto& ctrl : controllers) {
@@ -550,6 +695,7 @@ void MatchSession::setMouseSensitivity(float sensitivity) {
 }
 
 void MatchSession::switchTurn() {
+    const int previousPlayer = currentPlayerIndex;
     if (controllers[currentPlayerIndex]) {
         controllers[currentPlayerIndex]->cancelPendingInput();
     }
@@ -559,6 +705,9 @@ void MatchSession::switchTurn() {
     }
     remainingShotTime = static_cast<float>(config.timeLimitSeconds);
     state = MatchState::AIMING;
+    if (audioManager && currentPlayerIndex != previousPlayer) {
+        audioManager->playSfx(SoundType::PLAYER_TURN, 1.0f);
+    }
 }
 
 void MatchSession::handleTimeout() {
@@ -600,6 +749,10 @@ std::string MatchSession::buildWinReasonText() const {
 void MatchSession::finishMatch(int winnerIndex) {
     winnerPlayerIndex = (winnerIndex == 1) ? 1 : 0;
     state = MatchState::FINISHED;
+    if (audioManager) {
+        audioManager->clearPendingGameplaySfx();
+        audioManager->stopRolling();
+    }
 
     for (auto& ctrl : controllers) {
         if (ctrl) ctrl->cancelPendingInput();
@@ -713,7 +866,9 @@ const std::string& MatchSession::getLastRecordSaveError() const {
 }
 
 std::vector<PocketEntry> MatchSession::takePocketEntries() {
-    return physics.takePocketEntries();
+    std::vector<PocketEntry> entries;
+    entries.swap(pendingPocketEntries);
+    return entries;
 }
 
 bool MatchSession::isSettingPower() const {

@@ -24,22 +24,22 @@ Informasi yang belum memiliki keputusan final akan ditandai sebagai **Belum diku
 
 ---
 
-## Build dan uji versi Minggu 13
+## Build dan uji versi Minggu 14
 
 Dari root repo, gunakan Git Bash, `g++` UCRT64 dan SDK SFML 2.4.2 yang dibangun untuk UCRT64. Arahkan `SFML_ROOT` ke folder SDK.
 
 ```bash
 mkdir -p build/playable
-g++ -std=c++14 -Wall -Wextra -Wpedantic -Iinclude -isystem "$SFML_ROOT/include" \
+g++ -std=c++14 -O2 -Wall -Wextra -Wpedantic -Iinclude -isystem "$SFML_ROOT/include" \
   src/*.cpp -L"$SFML_ROOT/lib" -o build/playable/YouKnowBall.exe \
-  -lsfml-graphics -lsfml-window -lsfml-system
+  -lsfml-graphics -lsfml-window -lsfml-audio -lsfml-system -mwindows
 cp -r assets build/playable/
 PATH="$SFML_ROOT/bin:$PATH" ./build/playable/YouKnowBall.exe
 ```
 
-Untuk uji tanpa kompilasi, checkout branch ini atau pilih **Download ZIP**, lalu buka [`playable/YouKnowBall.exe`](playable/) dari folder yang sudah diekstrak. Pertahankan DLL, `assets/`, dan lisensi bersama executable. Lihat [pemberitahuan komponen runtime](playable/licenses/NOTICE.txt).
+Untuk uji tanpa kompilasi, checkout branch ini atau pilih **Download ZIP**, lalu buka [`playable/YouKnowBall.exe`](playable/) dari folder yang sudah diekstrak. Pertahankan DLL, `assets/`, dan lisensi bersama executable. Lihat [pemberitahuan komponen runtime](playable/licenses/NOTICE.txt) dan [lisensi aset audio](assets/audio/LICENSES.md).
 
-Pilih 8-Ball atau 9-Ball, lalu atur lawan lokal atau Bot Easy, nama pemain, dan waktu. Klik dan tahan di meja untuk membidik. Atur power di bar kanan, lalu lepas untuk memukul. Space membatalkan power. Pengaturan dan riwayat pertandingan disimpan secara lokal. Build ini belum menyertakan musik atau efek suara.
+Pilih 8-Ball atau 9-Ball, lalu atur lawan lokal atau Bot Easy, nama pemain, dan waktu. Klik dan tahan di meja untuk membidik. Atur power di bar kanan, lalu lepas untuk memukul. Space membatalkan power. Pengaturan dan riwayat pertandingan disimpan secara lokal. Build ini sudah menyertakan musik latar (Main Menu & Gameplay BGM), efek suara gameplay (cue hit, benturan bola, cushion, jaw, rolling bola kontinu, pocket, dan panning meja), efek suara antarmuka, serta pengaturan volume independen di menu Pengaturan. Rincian implementasi audio tersedia di [`docs/YouKnowBall_Log_Audio_Minggu14.md`](docs/YouKnowBall_Log_Audio_Minggu14.md).
 
 ## Daftar Isi
 

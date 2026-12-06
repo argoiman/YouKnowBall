@@ -81,6 +81,7 @@ bool GameApp::initialize() {
     audioManager.applySettings(currentSettings);
 
     matchSession.setStorageManager(&storageManager);
+    matchSession.setAudioManager(&audioManager);
     matchSession.setMouseSensitivity(currentSettings.mouseSensitivity);
 
     createWindowForMode(currentSettings.displayMode, lastWindowedSize);
@@ -105,6 +106,7 @@ bool GameApp::initialize() {
     );
 
     updateViewportForCurrentWindow();
+    audioManager.setMusicContext(AudioManager::MusicTrack::MAIN_MENU);
     running = true;
     return true;
 }
@@ -168,6 +170,7 @@ void GameApp::processEvents() {
 }
 
 void GameApp::update(float deltaTime) {
+    audioManager.update(deltaTime);
     if (screenManager) {
         screenManager->update(deltaTime);
     }
@@ -216,7 +219,7 @@ bool GameApp::applyAndSaveSettings(const AppSettings& settings, std::string& err
 
 void GameApp::shutdown() {
     running = false;
-    audioManager.stopMusic();
+    audioManager.shutdown();
     if (window.isOpen()) {
         window.close();
     }

@@ -1,5 +1,8 @@
-build/
+﻿build/
+bin/
 deliverables/
+data/
+playable/data/
 .venv/
 __pycache__/
 *.pyc
@@ -8,6 +11,9 @@ __pycache__/
 *.pdb
 *.exe
 *.dll
+*.layout
 *.log
 .vscode/
 .env
+!playable/YouKnowBall.exe
+!playable/*.dll

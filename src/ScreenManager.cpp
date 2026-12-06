@@ -1583,6 +1583,22 @@ void ScreenManager::configureServices(StorageManager* storage,
     if (activeSettings) {
         settingsDraft = *activeSettings;
     }
+    syncMusicForScreen();
+}
+
+void ScreenManager::syncMusicForScreen() const {
+    if (!audioManager) {
+        return;
+    }
+    const bool inGameplayContext =
+        (currentScreen == ScreenType::GAME) ||
+        (currentScreen == ScreenType::PAUSE) ||
+        (currentScreen == ScreenType::RESULT) ||
+        (currentScreen == ScreenType::SETTINGS && settingsReturnScreen == ScreenType::PAUSE);
+
+    audioManager->setMusicContext(inGameplayContext
+                                      ? AudioManager::MusicTrack::GAMEPLAY
+                                      : AudioManager::MusicTrack::MAIN_MENU);
 }
 
 void ScreenManager::setScreen(ScreenType screen) {
@@ -1611,6 +1627,8 @@ void ScreenManager::setScreen(ScreenType screen) {
     } else if (screen == ScreenType::HOW_TO_PLAY) {
         helpTabIndex = 0;
     }
+
+    syncMusicForScreen();
 }
 
 ScreenType ScreenManager::getCurrentScreen() const {
@@ -1658,6 +1676,7 @@ void ScreenManager::openSettingsFrom(ScreenType origin) {
     currentScreen = ScreenType::SETTINGS;
     focusedControl = 0;
     pressedControl = -1;
+    syncMusicForScreen();
 }
 
 void ScreenManager::openPauseMenu() {
@@ -1670,6 +1689,7 @@ void ScreenManager::openPauseMenu() {
     pauseModal = PauseModal::NONE;
     focusedControl = 0;
     pressedControl = -1;
+    syncMusicForScreen();
 }
 
 void ScreenManager::resumeFromPause() {
@@ -1679,6 +1699,7 @@ void ScreenManager::resumeFromPause() {
     pauseModal = PauseModal::NONE;
     focusedControl = 0;
     pressedControl = -1;
+    syncMusicForScreen();
 }
 
 void ScreenManager::handleEvent(const sf::Event& event, const sf::Vector2f& logicalMousePosition) {
@@ -1817,20 +1838,30 @@ void ScreenManager::handleMainMenuEvent(const sf::Event& event, sf::Vector2f mou
 
 void ScreenManager::activateSetupControl(int id) {
     using namespace RenderHelpers;
-    if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
 
     if (id == SETUP_LOCAL || id == SETUP_BOT) {
-        setupConfig.opponentType = (id == SETUP_LOCAL) ? OpponentType::LOCAL_PLAYER : OpponentType::BOT;
+        const OpponentType nextOpponent = (id == SETUP_LOCAL) ? OpponentType::LOCAL_PLAYER : OpponentType::BOT;
+        if (nextOpponent != setupConfig.opponentType) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+            setupConfig.opponentType = nextOpponent;
+        }
         if (id == SETUP_BOT) {
             setupConfig.playerNames[1] = "Bot Easy";
         }
         setupError.clear();
     } else if (id >= SETUP_FIRST_TIMER && id < SETUP_BACK) {
-        setupConfig.timeLimitSeconds = TIME_OPTIONS[id - SETUP_FIRST_TIMER];
-        setupConfig.unlimitedTime = (setupConfig.timeLimitSeconds == 0);
+        const int nextTime = TIME_OPTIONS[id - SETUP_FIRST_TIMER];
+        const bool nextUnlimited = (nextTime == 0);
+        if (nextTime != setupConfig.timeLimitSeconds || nextUnlimited != setupConfig.unlimitedTime) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+            setupConfig.timeLimitSeconds = nextTime;
+            setupConfig.unlimitedTime = nextUnlimited;
+        }
     } else if (id == SETUP_BACK) {
+        if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
         setScreen(ScreenType::MAIN_MENU);
     } else if (id == SETUP_START) {
+        if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
         const int requiredNames = (setupConfig.opponentType == OpponentType::BOT) ? 1 : 2;
         for (int i = 0; i < requiredNames; ++i) {
             setupConfig.playerNames[i] = trimmedName(setupNames[i]);
@@ -2243,8 +2274,14 @@ void ScreenManager::updateSettingsSliderFromMouse(int sliderIndex, float mouseX)
 
     if (sliderIndex == SET_MUSIC) {
         settingsDraft.musicVolume = std::round(t * 100.0f);
+        if (audioManager) {
+            audioManager->setMusicVolume(settingsDraft.musicVolume);
+        }
     } else if (sliderIndex == SET_SFX) {
         settingsDraft.sfxVolume = std::round(t * 100.0f);
+        if (audioManager) {
+            audioManager->setSfxVolume(settingsDraft.sfxVolume);
+        }
     } else if (sliderIndex == SET_SENS) {
         const float raw = 0.20f + t * (2.50f - 0.20f);
         settingsDraft.mouseSensitivity = std::round(raw * 20.0f) / 20.0f;
@@ -2259,12 +2296,16 @@ void ScreenManager::handleSettingsEvent(const sf::Event& event, sf::Vector2f mou
     auto closeWithoutSaving = [&]() {
         if (activeSettings) {
             settingsDraft = *activeSettings;
+            if (audioManager) {
+                audioManager->applySettings(*activeSettings);
+            }
         }
         activeSettingsSlider = -1;
         previousScreen = currentScreen;
         currentScreen = settingsReturnScreen;
         focusedControl = 0;
         pressedControl = -1;
+        syncMusicForScreen();
     };
 
     auto commitAndClose = [&]() {
@@ -2289,6 +2330,7 @@ void ScreenManager::handleSettingsEvent(const sf::Event& event, sf::Vector2f mou
         currentScreen = settingsReturnScreen;
         focusedControl = 0;
         pressedControl = -1;
+        syncMusicForScreen();
     };
 
     if (event.type == sf::Event::MouseMoved && activeSettingsSlider >= 0) {
@@ -2316,19 +2358,27 @@ void ScreenManager::handleSettingsEvent(const sf::Event& event, sf::Vector2f mou
             }
         } else {
             if (activeSettingsSlider >= 0) {
+                const int releasedSlider = activeSettingsSlider;
                 activeSettingsSlider = -1;
                 pressedControl = -1;
+                if (releasedSlider == SET_SFX && audioManager) {
+                    audioManager->playSfx(SoundType::UI_CHANGE);
+                }
                 return;
             }
             const bool fire = (hit >= 0 && hit == pressedControl);
             pressedControl = -1;
             if (fire) {
                 if (hit == SET_WINDOWED) {
-                    if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
-                    settingsDraft.displayMode = DisplayMode::WINDOWED;
+                    if (settingsDraft.displayMode != DisplayMode::WINDOWED) {
+                        if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+                        settingsDraft.displayMode = DisplayMode::WINDOWED;
+                    }
                 } else if (hit == SET_FULLSCREEN) {
-                    if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
-                    settingsDraft.displayMode = DisplayMode::FULLSCREEN;
+                    if (settingsDraft.displayMode != DisplayMode::FULLSCREEN) {
+                        if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+                        settingsDraft.displayMode = DisplayMode::FULLSCREEN;
+                    }
                 } else if (hit == SET_CANCEL) {
                     if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
                     closeWithoutSaving();
@@ -2348,8 +2398,13 @@ void ScreenManager::handleSettingsEvent(const sf::Event& event, sf::Vector2f mou
             const float dir = (key == sf::Keyboard::Right) ? 1.0f : -1.0f;
             if (focusedControl == SET_MUSIC) {
                 settingsDraft.musicVolume = std::max(0.0f, std::min(100.0f, settingsDraft.musicVolume + 5.0f * dir));
+                if (audioManager) audioManager->setMusicVolume(settingsDraft.musicVolume);
             } else if (focusedControl == SET_SFX) {
                 settingsDraft.sfxVolume = std::max(0.0f, std::min(100.0f, settingsDraft.sfxVolume + 5.0f * dir));
+                if (audioManager) {
+                    audioManager->setSfxVolume(settingsDraft.sfxVolume);
+                    audioManager->playSfx(SoundType::UI_CHANGE);
+                }
             } else if (focusedControl == SET_SENS) {
                 settingsDraft.mouseSensitivity = std::max(0.20f, std::min(2.50f, settingsDraft.mouseSensitivity + 0.10f * dir));
                 settingsDraft.mouseSensitivity = std::round(settingsDraft.mouseSensitivity * 20.0f) / 20.0f;
@@ -2360,10 +2415,17 @@ void ScreenManager::handleSettingsEvent(const sf::Event& event, sf::Vector2f mou
             }
         } else if (key == sf::Keyboard::Return || key == sf::Keyboard::Space) {
             if (focusedControl == SET_WINDOWED) {
-                settingsDraft.displayMode = DisplayMode::WINDOWED;
+                if (settingsDraft.displayMode != DisplayMode::WINDOWED) {
+                    if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+                    settingsDraft.displayMode = DisplayMode::WINDOWED;
+                }
             } else if (focusedControl == SET_FULLSCREEN) {
-                settingsDraft.displayMode = DisplayMode::FULLSCREEN;
+                if (settingsDraft.displayMode != DisplayMode::FULLSCREEN) {
+                    if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+                    settingsDraft.displayMode = DisplayMode::FULLSCREEN;
+                }
             } else if (focusedControl == SET_CANCEL) {
+                if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
                 closeWithoutSaving();
             } else if (focusedControl == SET_SAVE) {
                 commitAndClose();
@@ -2376,10 +2438,13 @@ void ScreenManager::handleHowToPlayEvent(const sf::Event& event, sf::Vector2f mo
     using namespace RenderHelpers;
 
     auto activateHelp = [&](int id) {
-        if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
         if (id >= 0 && id < HELP_TAB_COUNT) {
-            helpTabIndex = id;
+            if (helpTabIndex != id) {
+                if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+                helpTabIndex = id;
+            }
         } else if (id == HELP_BACK_ID) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
             setScreen(ScreenType::MAIN_MENU);
         }
     };
@@ -2406,13 +2471,16 @@ void ScreenManager::handleHowToPlayEvent(const sf::Event& event, sf::Vector2f mo
     } else if (event.type == sf::Event::KeyPressed) {
         const auto key = event.key.code;
         if (key == sf::Keyboard::Escape) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
             setScreen(ScreenType::MAIN_MENU);
         } else if (key == sf::Keyboard::Left) {
             helpTabIndex = (helpTabIndex + HELP_TAB_COUNT - 1) % HELP_TAB_COUNT;
             focusedControl = helpTabIndex;
+            if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
         } else if (key == sf::Keyboard::Right) {
             helpTabIndex = (helpTabIndex + 1) % HELP_TAB_COUNT;
             focusedControl = helpTabIndex;
+            if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
         } else if (key == sf::Keyboard::Tab) {
             const int step = event.key.shift ? -1 : 1;
             focusedControl = (focusedControl + step + 4) % 4;
@@ -3062,7 +3130,7 @@ void ScreenManager::drawSettings(sf::RenderTarget& target) {
     const bool hasAudio = (audioManager && audioManager->hasAudioAssets());
     if (!hasAudio) {
         label(target, fontRegular,
-              "Nilai volume disimpan dan diteruskan ke AudioManager. Aset audio aktif pada tahap berikutnya.",
+              "Aset audio tidak ditemukan. Pengaturan volume tetap disimpan.",
               14, 304.0f, 376.0f, MUTED, false, 672.0f);
     }
 

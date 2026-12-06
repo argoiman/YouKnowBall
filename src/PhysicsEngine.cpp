@@ -12,6 +12,20 @@ Penulis: Kelompok 9 - DPBO
 namespace {
 constexpr float cushionRestitution = 0.88f;
 constexpr float contactSlop = 0.005f;
+constexpr float minBallSoundSpeed = 20.0f;
+constexpr float maxBallSoundSpeed = 1450.0f;
+constexpr float minCushionSoundSpeed = 22.0f;
+constexpr float maxCushionSoundSpeed = 1350.0f;
+constexpr float ballPairCooldownSeconds = 0.018f;
+constexpr float cushionSameSurfaceCooldown = 0.022f;
+constexpr float cushionOtherSurfaceMinGap = 0.008f;
+
+float mapImpactIntensity(float speed, float minSpeed, float maxSpeed) {
+    const float u = std::max(0.0f, std::min(1.0f, (speed - minSpeed) / (maxSpeed - minSpeed)));
+    // Kurva respons halus penuh hingga kecepatan break (1450 px/s) tanpa jenuh dini di 800 px/s.
+    const float k = 2.8f;
+    return (1.0f - std::exp(-k * u)) / (1.0f - std::exp(-k));
+}
 }
 
 PhysicsEngine::PhysicsEngine()
@@ -19,15 +33,29 @@ PhysicsEngine::PhysicsEngine()
       restitution(0.97f),
       stopThreshold(3.0f),
       substepDuration(1.0f / 960.0f),
+      currentSubstepOffset(0.0f),
       firstContactRecorded(false) {
     breakCushionTouched.fill(false);
+    cushionSoundCooldown.fill(0.0f);
+    lastCushionSurface.fill(-1);
+    for (std::size_t i = 0; i < 16; ++i) {
+        ballPairSoundCooldown[i].fill(0.0f);
+    }
 }
 
 void PhysicsEngine::beginShot() {
     currentResult = ShotResult();
     pocketEntries.clear();
+    pocketSoundEvents.clear();
+    collisionEvents.clear();
+    currentSubstepOffset = 0.0f;
     firstContactRecorded = false;
     breakCushionTouched.fill(false);
+    cushionSoundCooldown.fill(0.0f);
+    lastCushionSurface.fill(-1);
+    for (std::size_t i = 0; i < 16; ++i) {
+        ballPairSoundCooldown[i].fill(0.0f);
+    }
 }
 
 void PhysicsEngine::applyCueImpulse(Ball& cueBall, const sf::Vector2f& impulse) {
@@ -53,6 +81,21 @@ void PhysicsEngine::update(Table& table, float deltaTime) {
     const float dragFactor = std::exp(-frictionCoefficient * subDt);
 
     for (int step = 0; step < substeps; ++step) {
+        currentSubstepOffset = static_cast<float>(step) * subDt;
+        for (std::size_t i = 0; i < 16; ++i) {
+            if (cushionSoundCooldown[i] > 0.0f) {
+                cushionSoundCooldown[i] = std::max(0.0f, cushionSoundCooldown[i] - subDt);
+                if (cushionSoundCooldown[i] <= 0.0f) {
+                    lastCushionSurface[i] = -1;
+                }
+            }
+            for (std::size_t j = i + 1; j < 16; ++j) {
+                if (ballPairSoundCooldown[i][j] > 0.0f) {
+                    ballPairSoundCooldown[i][j] = std::max(0.0f, ballPairSoundCooldown[i][j] - subDt);
+                }
+            }
+        }
+
         std::vector<Ball>& balls = table.getBalls();
 
         // Urutkan kontak meja dan jatuh menurut waktu di dalam substep.
@@ -102,9 +145,14 @@ void PhysicsEngine::advanceBall(const Table& table, Ball& ball, float seconds) {
         float time = 1.f;
         sf::Vector2f normal;
         const CushionSegment* hit = nullptr;
+        int hitSurfaceId = -1;
         const PocketData* drop = nullptr;
-        for (const auto& edge : table.getCushions()) {
-            if (sweepCushion(edge, start, motion, ball.getRadius(), time, normal)) hit = &edge;
+        const auto& cushions = table.getCushions();
+        for (std::size_t ci = 0; ci < cushions.size(); ++ci) {
+            if (sweepCushion(cushions[ci], start, motion, ball.getRadius(), time, normal)) {
+                hit = &cushions[ci];
+                hitSurfaceId = static_cast<int>(ci);
+            }
         }
         for (const auto& pocket : table.getPockets()) {
             float dropTime = time;
@@ -119,11 +167,48 @@ void PhysicsEngine::advanceBall(const Table& table, Ball& ball, float seconds) {
             return;
         }
         if (!hit) return;
+        const float normalSpeed = -dot(velocity, normal);
         ball.setPosition(ball.getPosition() + normal * contactSlop);
         ball.setVelocity(velocity - normal * ((1.f + cushionRestitution) * dot(velocity, normal)));
         if (hit->countsAsCushion) recordCushion(ball.getNumber());
+        recordCushionCollisionSound(ball.getNumber(), normalSpeed, ball.getPosition().x, hitSurfaceId);
         seconds *= 1.f - time;
     }
+}
+
+void PhysicsEngine::recordBallCollisionSound(int ballA, int ballB, float normalApproachSpeed, float posX) {
+    if (normalApproachSpeed < minBallSoundSpeed) {
+        return;
+    }
+    const int lo = std::max(0, std::min(15, std::min(ballA, ballB)));
+    const int hi = std::max(0, std::min(15, std::max(ballA, ballB)));
+    if (lo < hi && ballPairSoundCooldown[lo][hi] > 0.0f) {
+        return;
+    }
+    if (lo < hi) {
+        ballPairSoundCooldown[lo][hi] = ballPairCooldownSeconds;
+    }
+    const float intensity = mapImpactIntensity(normalApproachSpeed, minBallSoundSpeed, maxBallSoundSpeed);
+    collisionEvents.push_back({true, intensity, lo, hi, normalApproachSpeed, currentSubstepOffset, posX, -1});
+}
+
+void PhysicsEngine::recordCushionCollisionSound(int ballNum, float normalApproachSpeed, float posX, int surfaceId) {
+    if (normalApproachSpeed < minCushionSoundSpeed) {
+        return;
+    }
+    const int idx = std::max(0, std::min(15, ballNum));
+    if (cushionSoundCooldown[idx] > 0.0f) {
+        const bool sameSurface = (surfaceId >= 0 && lastCushionSurface[idx] == surfaceId);
+        const float elapsedSinceHit = cushionSameSurfaceCooldown - cushionSoundCooldown[idx];
+        // Segmen cushion/jaw berbeda langsung diterima setelah celah anti-duplikat sudut 8 ms.
+        if (sameSurface || elapsedSinceHit < cushionOtherSurfaceMinGap) {
+            return;
+        }
+    }
+    cushionSoundCooldown[idx] = cushionSameSurfaceCooldown;
+    lastCushionSurface[idx] = surfaceId;
+    const float intensity = mapImpactIntensity(normalApproachSpeed, minCushionSoundSpeed, maxCushionSoundSpeed);
+    collisionEvents.push_back({false, intensity, idx, -1, normalApproachSpeed, currentSubstepOffset, posX, surfaceId});
 }
 
 void PhysicsEngine::recordCushion(int number) {
@@ -145,7 +230,9 @@ void PhysicsEngine::resolveCushionCollisions(Table& table) {
         sf::Vector2f pos = ball.getPosition();
         sf::Vector2f vel = ball.getVelocity();
         const float r = ball.getRadius();
-        for (const auto& segment : table.getCushions()) {
+        const auto& cushions = table.getCushions();
+        for (std::size_t ci = 0; ci < cushions.size(); ++ci) {
+            const auto& segment = cushions[ci];
             const auto nearest = closestPoint(segment, pos);
             const auto offset = pos - nearest;
             const float squared = dot(offset, offset);
@@ -161,6 +248,7 @@ void PhysicsEngine::resolveCushionCollisions(Table& table) {
             if (approaching < 0.0f) {
                 vel -= normal * ((1.0f + cushionRestitution) * approaching);
                 if (segment.countsAsCushion) recordCushion(ball.getNumber());
+                recordCushionCollisionSound(ball.getNumber(), -approaching, pos.x, static_cast<int>(ci));
             }
         }
 
@@ -233,13 +321,17 @@ void PhysicsEngine::resolveBallCollisions(Table& table) {
 
             ballA.setVelocity(ballA.getVelocity() - impulse);
             ballB.setVelocity(ballB.getVelocity() + impulse);
+            recordBallCollisionSound(ballA.getNumber(), ballB.getNumber(), -velAlongNormal, (posA.x + posB.x) * 0.5f);
         }
     }
 }
 
 void PhysicsEngine::captureBall(Ball& ball, const PocketData& pocket, sf::Vector2f direction) {
     const int number = ball.getNumber();
+    const sf::Vector2f vel = ball.getVelocity();
+    const float entrySpeed = std::sqrt(vel.x * vel.x + vel.y * vel.y);
     pocketEntries.push_back({number, pocket.pocketID, ball.getPosition(), direction});
+    pocketSoundEvents.push_back({pocket.pocketID, entrySpeed, ball.getPosition().x, currentSubstepOffset});
     ball.setPocketed(true);
     ball.stop();
     if (number == 0) {
@@ -289,4 +381,16 @@ std::vector<PocketEntry> PhysicsEngine::takePocketEntries() {
     std::vector<PocketEntry> entries;
     entries.swap(pocketEntries);
     return entries;
+}
+
+std::vector<PhysicsEngine::PocketSoundEvent> PhysicsEngine::takePocketSoundEvents() {
+    std::vector<PocketSoundEvent> events;
+    events.swap(pocketSoundEvents);
+    return events;
+}
+
+std::vector<PhysicsEngine::CollisionSoundEvent> PhysicsEngine::takeCollisionEvents() {
+    std::vector<CollisionSoundEvent> events;
+    events.swap(collisionEvents);
+    return events;
 }
