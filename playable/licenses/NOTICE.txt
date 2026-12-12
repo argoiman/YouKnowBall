@@ -1,0 +1,20 @@
+Komponen pihak ketiga
+
+YouKnowBall menggunakan SFML 2.4.2 (Graphics, Window, Audio, System) dan dependency runtime yang disertakan sebagai DLL terpisah. Teks lisensi masing-masing komponen tersedia dalam folder ini. Lisensi font Source Sans 3 tersedia di assets/fonts/LICENSE.txt, dan lisensi aset audio (musik serta efek suara) tersedia di assets/audio/LICENSES.md.
+
+Portions of this software are copyright (C) The FreeType Project (www.freetype.org). All rights reserved.
+
+This software is based in part on the work of the Independent JPEG Group.
+
+DLL tidak dimodifikasi dalam proyek ini. Library LGPL tetap berupa DLL terpisah yang dapat diganti oleh pengguna dengan versi yang kompatibel. Tidak ada pembatasan reverse engineering untuk debugging perubahan pada library tersebut.
+
+Rujukan source komponen runtime:
+- GLib: https://gitlab.gnome.org/GNOME/glib
+- GNU libiconv: https://www.gnu.org/software/libiconv/
+- GNU gettext: https://www.gnu.org/software/gettext/
+- Graphite2: https://github.com/silnrsi/graphite
+- OpenAL Soft (LGPL-2.0+): https://openal-soft.org/
+- Xiph.Org libogg / libvorbis / FLAC: https://xiph.org/
+- Paket dan resep build MSYS2: https://github.com/msys2/MINGW-packages
+
+Distribusi ulang binary library tetap mengikuti lisensi komponen masing-masing, termasuk ketentuan penyediaan corresponding source yang berlaku. Folder ini berisi pemberitahuan lisensi, bukan arsip corresponding source library.
