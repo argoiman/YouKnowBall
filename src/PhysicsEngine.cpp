@@ -33,6 +33,7 @@ PhysicsEngine::PhysicsEngine()
       restitution(0.97f),
       stopThreshold(3.0f),
       substepDuration(1.0f / 960.0f),
+      substepAccumulator(0.0f),
       currentSubstepOffset(0.0f),
       firstContactRecorded(false) {
     breakCushionTouched.fill(false);
@@ -48,6 +49,7 @@ void PhysicsEngine::beginShot() {
     pocketEntries.clear();
     pocketSoundEvents.clear();
     collisionEvents.clear();
+    substepAccumulator = 0.0f;
     currentSubstepOffset = 0.0f;
     firstContactRecorded = false;
     breakCushionTouched.fill(false);
@@ -72,26 +74,41 @@ void PhysicsEngine::update(Table& table, float deltaTime) {
         deltaTime = 0.05f;
     }
 
-    const int substeps = 16;
-    const float subDt = deltaTime / static_cast<float>(substeps);
-    substepDuration = subDt;
+    // Substep tetap 1/960 dtk (tepat 16 substep per frame 60 Hz) agar simulasi
+    // tetap konsisten dan deterministik meski waktu frame OS bervariasi.
+    constexpr float fixedSubstep = 1.0f / 960.0f;
+    constexpr int maxSubstepsPerFrame = 48;
+    substepDuration = fixedSubstep;
+    substepAccumulator += deltaTime;
+
+    int substeps = static_cast<int>(substepAccumulator / fixedSubstep);
+    if (substeps > maxSubstepsPerFrame) {
+        substeps = maxSubstepsPerFrame;
+        substepAccumulator = 0.0f;
+    } else {
+        substepAccumulator -= static_cast<float>(substeps) * fixedSubstep;
+    }
+
+    if (substeps <= 0) {
+        return;
+    }
 
     // Rolling resistance meja biliar standar (~0.30 m/s^2 pada skala 378 px/m)
     const float rollingDecel = 85.0f;
-    const float dragFactor = std::exp(-frictionCoefficient * subDt);
+    const float dragFactor = std::exp(-frictionCoefficient * fixedSubstep);
 
     for (int step = 0; step < substeps; ++step) {
-        currentSubstepOffset = static_cast<float>(step) * subDt;
+        currentSubstepOffset = static_cast<float>(step) * fixedSubstep;
         for (std::size_t i = 0; i < 16; ++i) {
             if (cushionSoundCooldown[i] > 0.0f) {
-                cushionSoundCooldown[i] = std::max(0.0f, cushionSoundCooldown[i] - subDt);
+                cushionSoundCooldown[i] = std::max(0.0f, cushionSoundCooldown[i] - fixedSubstep);
                 if (cushionSoundCooldown[i] <= 0.0f) {
                     lastCushionSurface[i] = -1;
                 }
             }
             for (std::size_t j = i + 1; j < 16; ++j) {
                 if (ballPairSoundCooldown[i][j] > 0.0f) {
-                    ballPairSoundCooldown[i][j] = std::max(0.0f, ballPairSoundCooldown[i][j] - subDt);
+                    ballPairSoundCooldown[i][j] = std::max(0.0f, ballPairSoundCooldown[i][j] - fixedSubstep);
                 }
             }
         }
@@ -104,7 +121,7 @@ void PhysicsEngine::update(Table& table, float deltaTime) {
                 continue;
             }
 
-            advanceBall(table, ball, subDt);
+            advanceBall(table, ball, fixedSubstep);
             if (ball.isPocketed()) continue;
 
             sf::Vector2f vel = ball.getVelocity() * dragFactor;
@@ -112,7 +129,7 @@ void PhysicsEngine::update(Table& table, float deltaTime) {
 
             if (speedSq > 0.0001f) {
                 float speed = std::sqrt(speedSq);
-                float newSpeed = speed - rollingDecel * subDt;
+                float newSpeed = speed - rollingDecel * fixedSubstep;
                 if (newSpeed <= stopThreshold) {
                     ball.stop();
                 } else {

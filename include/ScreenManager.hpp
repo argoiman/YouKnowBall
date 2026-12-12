@@ -122,8 +122,13 @@ private:
 
 #ifdef YKB_DEBUG
     bool debugOverlay = false;
+    bool debugScenarioModalOpen = false;
+    int debugSelectedScenario = 0;
+    int debugPressedControl = -1;
     bool handleDebugKey(sf::Keyboard::Key key);
+    void handleDebugScenarioEvent(const sf::Event& event, sf::Vector2f mouse, bool inBounds);
     void drawDebugOverlay(sf::RenderTarget& target) const;
+    void drawDebugScenarioModal(sf::RenderTarget& target) const;
 #endif
 
 public:

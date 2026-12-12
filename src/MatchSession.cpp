@@ -13,6 +13,9 @@ Penulis: Kelompok 9 - DPBO
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#ifdef YKB_DEBUG
+#include <fstream>
+#endif
 #include <iomanip>
 #include <sstream>
 
@@ -55,7 +58,15 @@ MatchSession::MatchSession()
       storageManager(nullptr),
       audioManager(nullptr),
       lastRecordSaveAttempted(false),
-      lastRecordSaveSucceeded(false) {
+      lastRecordSaveSucceeded(false)
+#ifdef YKB_DEBUG
+      , activeDebugScenarioIndex(-1),
+      debugShotDtMin(1.0f),
+      debugShotDtMax(0.0f),
+      debugShotFrames(0),
+      debugLastImpulse(0.0f, 0.0f)
+#endif
+{
 }
 
 bool MatchSession::startMatch(const MatchConfig& cfg) {
@@ -115,6 +126,9 @@ bool MatchSession::startMatch(const MatchConfig& cfg) {
     lastShotResult = ShotResult();
     lastRuleOutcome = RuleOutcome();
     pendingPocketEntries.clear();
+#ifdef YKB_DEBUG
+    activeDebugScenarioIndex = -1;
+#endif
     if (audioManager) {
         audioManager->clearPendingGameplaySfx();
         audioManager->stopRolling();
@@ -298,6 +312,13 @@ void MatchSession::update(float deltaTime) {
 		    }
 		
 		} else if (state == MatchState::SIMULATING) {
+#ifdef YKB_DEBUG
+        if (!debugDiagLogPath.empty()) {
+            ++debugShotFrames;
+            debugShotDtMin = std::min(debugShotDtMin, deltaTime);
+            debugShotDtMax = std::max(debugShotDtMax, deltaTime);
+        }
+#endif
         physics.update(table, deltaTime);
 
         if (audioManager) {
@@ -471,6 +492,9 @@ void MatchSession::update(float deltaTime) {
             if (lastRuleOutcome.matchFinished) {
                 updateStatusBannerAfterShot();
                 finishMatch(lastRuleOutcome.winnerIndex);
+#ifdef YKB_DEBUG
+                appendDebugShotLog();
+#endif
                 return;
             }
 
@@ -485,6 +509,9 @@ void MatchSession::update(float deltaTime) {
                 }
                 updateStatusBannerAfterShot();
             }
+#ifdef YKB_DEBUG
+            appendDebugShotLog();
+#endif
         }
     }
 }
@@ -517,6 +544,22 @@ void MatchSession::submitShot(const ShotCommand& command) {
 
     // 3. PhysicsEngine memulai pencatatan kejadian dan memberi impuls
     players[currentPlayerIndex].addShot();
+#ifdef YKB_DEBUG
+    if (!debugDiagLogPath.empty()) {
+        debugShotFrames = 0;
+        debugShotDtMin = 1.0f;
+        debugShotDtMax = 0.0f;
+        debugLastSubmittedShot = command;
+        debugLastImpulse = impulse;
+        std::ostringstream ss;
+        ss << std::fixed << std::setprecision(4);
+        for (const auto& b : table.getBalls()) {
+            ss << b.getNumber() << ":" << (b.isPocketed() ? 1 : 0)
+               << "(" << b.getPosition().x << "," << b.getPosition().y << ") ";
+        }
+        debugStartBallSnapshot = ss.str();
+    }
+#endif
     physics.beginShot();
     physics.applyCueImpulse(*cueBall, impulse);
 
@@ -533,9 +576,16 @@ void MatchSession::submitShot(const ShotCommand& command) {
 void MatchSession::updateStatusBannerAfterShot() {
     if (lastRuleOutcome.matchFinished) {
         const int winIdx = (lastRuleOutcome.winnerIndex == 1) ? 1 : 0;
-        if (lastRuleOutcome.foulType == FoulType::POCKETED_8_EARLY ||
-            (config.gameType == GameType::EIGHT_BALL && lastRuleOutcome.isFoul)) {
-            statusBannerText = players[winIdx].getName() + " menang, lawan foul pada bola 8";
+        if (config.gameType == GameType::EIGHT_BALL && lastRuleOutcome.isFoul) {
+            if (lastRuleOutcome.foulType == FoulType::SCRATCH) {
+                statusBannerText = players[winIdx].getName() + " menang, lawan scratch saat bola 8 masuk";
+            } else if (lastRuleOutcome.foulType == FoulType::WRONG_BALL_FIRST) {
+                statusBannerText = players[winIdx].getName() + " menang, lawan salah mengenai bola pertama";
+            } else if (lastRuleOutcome.foulType == FoulType::POCKETED_8_EARLY) {
+                statusBannerText = players[winIdx].getName() + " menang, lawan memasukkan bola 8 terlalu dini";
+            } else {
+                statusBannerText = players[winIdx].getName() + " menang, lawan foul pada bola 8";
+            }
         } else {
             statusBannerText = "Pertandingan selesai, pemenang " + players[winIdx].getName();
         }
@@ -670,6 +720,9 @@ void MatchSession::abortMatch() {
     cue.reset();
     state = MatchState::SETUP;
     previousStateBeforePause = MatchState::AIMING;
+#ifdef YKB_DEBUG
+    activeDebugScenarioIndex = -1;
+#endif
 }
 
 bool MatchSession::rematch() {
@@ -738,6 +791,9 @@ std::string MatchSession::buildWinReasonText() const {
             }
             if (lastRuleOutcome.foulType == FoulType::POCKETED_8_EARLY) {
                 return "Lawan memasukkan bola 8 terlalu dini";
+            }
+            if (lastRuleOutcome.foulType == FoulType::WRONG_BALL_FIRST) {
+                return "Lawan salah mengenai bola pertama saat memasukkan bola 8";
             }
             return "Lawan melakukan pelanggaran pada bola 8";
         }
@@ -883,7 +939,167 @@ bool MatchSession::isBotPreparingShot() const {
     return botPreparationStage != BotPreparationStage::NONE;
 }
 
+bool MatchSession::isBreakShotActive() const {
+    return isBreakShot;
+}
+
+void MatchSession::setFixedRackSeed(std::uint32_t seed) {
+    table.setFixedRackSeed(seed);
+}
+
+void MatchSession::clearFixedRackSeed() {
+    table.clearFixedRackSeed();
+}
+
+bool MatchSession::hasFixedRackSeed() const {
+    return table.hasFixedRackSeed();
+}
+
+std::uint32_t MatchSession::getFixedRackSeed() const {
+    return table.getFixedRackSeed();
+}
+
+std::uint32_t MatchSession::getLastRackSeed() const {
+    return table.getLastRackSeed();
+}
+
 #ifdef YKB_DEBUG
+namespace {
+
+struct DebugBallPlacement {
+    int number;
+    float x;
+    float y;
+};
+
+const MatchSession::DebugScenarioInfo kDebugScenarios[12] = {
+    {
+        "T17A",
+        "8-Ball + Scratch (Kalah Langsung)",
+        "P1 Polos sudah habis; bola 8 dan bola putih sama-sama masuk pada satu pukulan.",
+        "Klik (1100, 380) lurus ke kanan",
+        "50% - 80% (teruji 30% - 100%)",
+        GameType::EIGHT_BALL,
+        false
+    },
+    {
+        "T17B",
+        "8-Ball + Foul Kontak Salah",
+        "P1 Polos sudah habis; kontak pertama kena bola 9 lawan lalu bola 8 masuk.",
+        "Klik (640, 210) lurus ke atas",
+        "50% - 80% (teruji 20% - 100%)",
+        GameType::EIGHT_BALL,
+        false
+    },
+    {
+        "T18",
+        "8-Ball Masuk Saat Break (Sintetis)",
+        "Status break aktif; bola 1 mendorong bola 8 masuk sehingga bola 8 di-respot.",
+        "Klik (640, 210) lurus ke atas",
+        "50% - 80% (teruji 20% - 100%)",
+        GameType::EIGHT_BALL,
+        true
+    },
+    {
+        "T20",
+        "9-Ball Masuk Saat Break (Sintetis)",
+        "Status break aktif; kontak pertama bola 1 mendorong bola 9 masuk dan di-respot.",
+        "Klik (640, 210) lurus ke atas",
+        "50% - 80% (teruji 20% - 100%)",
+        GameType::NINE_BALL,
+        true
+    },
+    {
+        "T15",
+        "Solid dan Stripe Masuk Bersamaan",
+        "Meja 8-Ball terbuka; bola 1 dan bola 9 masuk bersama sehingga meja tetap terbuka.",
+        "Klik (1100, 380) lurus ke kanan",
+        "50% - 80% (teruji 30% - 100%)",
+        GameType::EIGHT_BALL,
+        false
+    },
+    {
+        "T16",
+        "Bola 8 Masuk Terlalu Dini",
+        "P1 Polos masih memiliki bola 1 dan 2; memasukkan bola 8 membuat P1 langsung kalah.",
+        "Klik (640, 230) lurus ke atas",
+        "40% - 80% (teruji 20% - 100%)",
+        GameType::EIGHT_BALL,
+        false
+    },
+    {
+        "T16B",
+        "Kemenangan Sah 8-Ball",
+        "P1 Polos sudah habis; memasukkan bola 8 secara bersih memicu popup Hasil.",
+        "Klik (640, 230) lurus ke atas",
+        "40% - 80% (teruji 20% - 100%)",
+        GameType::EIGHT_BALL,
+        false
+    },
+    {
+        "T19",
+        "Kemenangan Sah 9-Ball",
+        "Hanya bola 9 tersisa; memasukkan bola 9 secara sah memenangkan pertandingan.",
+        "Klik (640, 230) lurus ke atas",
+        "40% - 80% (teruji 20% - 100%)",
+        GameType::NINE_BALL,
+        false
+    },
+    {
+        "T21",
+        "9-Ball Masuk Bersama Foul",
+        "Bola terkecil adalah bola 1; pukul bola 9 langsung agar foul dan bola 9 di-respot.",
+        "Klik (640, 230) lurus ke atas",
+        "40% - 80% (teruji 20% - 100%)",
+        GameType::NINE_BALL,
+        false
+    },
+    {
+        "T12",
+        "Scratch dan Ball-in-Hand (T12/T13/T14)",
+        "Bola putih menghadap lubang atas tengah untuk menguji scratch dan validasi BIH.",
+        "Klik (640, 160) lurus ke atas",
+        "35% - 80% (teruji 15% - 100%)",
+        GameType::EIGHT_BALL,
+        false
+    },
+    {
+        "T13B",
+        "Foul Kontak Salah / Tanpa Bantalan",
+        "P1 Polos; pukul bola 9 di kanan (kontak salah) atau sentuh pelan bola 1 di kiri-bawah.",
+        "Klik (820, 380) kanan atau (540, 440) kiri-bawah",
+        "35% - 70% kanan / 12% - 18% kiri-bawah",
+        GameType::EIGHT_BALL,
+        false
+    },
+    {
+        "T09",
+        "Timeout 15 Detik (Mulai Sisa 6 Detik)",
+        "Diamkan untuk uji T09 (pindah giliran) atau tahan bar PWR untuk uji T10.",
+        "Diamkan (T09) atau tahan PWR (T10)",
+        "T10: tahan di 30% - 70% hingga 0 dtk",
+        GameType::EIGHT_BALL,
+        true
+    }
+};
+
+void placeFixtureBalls(Table& table, const std::vector<DebugBallPlacement>& placements) {
+    for (auto& ball : table.getBalls()) {
+        ball.setPocketed(true);
+        ball.stop();
+        ball.setPosition(sf::Vector2f(-100.0f, -100.0f));
+    }
+    for (const auto& p : placements) {
+        if (Ball* ball = table.getBall(p.number)) {
+            ball->setPocketed(false);
+            ball->stop();
+            ball->setPosition(sf::Vector2f(p.x, p.y));
+        }
+    }
+}
+
+} // namespace
+
 void MatchSession::applyDebugGroups() {
     if (config.gameType != GameType::EIGHT_BALL || state != MatchState::AIMING ||
         players[0].getBallGroup() != BallGroup::NONE || players[1].getBallGroup() != BallGroup::NONE) {
@@ -892,5 +1108,255 @@ void MatchSession::applyDebugGroups() {
     players[0].setBallGroup(BallGroup::SOLID);
     players[1].setBallGroup(BallGroup::STRIPE);
     rules.setTableOpen(false);
+}
+
+void MatchSession::cancelActiveInput() {
+    for (auto& ctrl : controllers) {
+        if (ctrl) {
+            ctrl->cancelPendingInput();
+        }
+    }
+    if (state == MatchState::POWER_SETTING) {
+        state = MatchState::AIMING;
+    }
+}
+
+int MatchSession::getDebugScenarioCount() {
+    return 12;
+}
+
+MatchSession::DebugScenarioInfo MatchSession::getDebugScenarioInfo(int index) {
+    if (index < 0 || index >= 12) {
+        return kDebugScenarios[0];
+    }
+    return kDebugScenarios[index];
+}
+
+bool MatchSession::loadDebugScenario(int index) {
+    if (index < 0 || index >= 12) {
+        return false;
+    }
+
+    const DebugScenarioInfo& info = kDebugScenarios[index];
+    MatchConfig cfg;
+    cfg.gameType = info.mode;
+    cfg.opponentType = OpponentType::LOCAL_PLAYER;
+    cfg.playerNames = {{"Player 1", "Player 2"}};
+    if (index == 11) {
+        cfg.timeLimitSeconds = 15;
+        cfg.unlimitedTime = false;
+    } else {
+        cfg.timeLimitSeconds = 0;
+        cfg.unlimitedTime = true;
+    }
+
+    if (!startMatch(cfg)) {
+        return false;
+    }
+
+    activeDebugScenarioIndex = index;
+
+    switch (index) {
+        case 0: // T17A: 8-Ball + Scratch
+            players[0].setBallGroup(BallGroup::SOLID);
+            players[1].setBallGroup(BallGroup::STRIPE);
+            rules.setTableOpen(false);
+            isBreakShot = false;
+            placeFixtureBalls(table, {
+                {0, 850.0f, 380.0f},
+                {8, 898.07f, 358.94f},
+                {9, 300.0f, 520.0f}
+            });
+            break;
+        case 1: // T17B: 8-Ball + Non-scratch foul (wrong first contact)
+            players[0].setBallGroup(BallGroup::SOLID);
+            players[1].setBallGroup(BallGroup::STRIPE);
+            rules.setTableOpen(false);
+            isBreakShot = false;
+            placeFixtureBalls(table, {
+                {0, 640.0f, 440.0f},
+                {9, 640.0f, 310.0f},
+                {8, 640.0f, 210.0f}
+            });
+            break;
+        case 2: // T18: 8-Ball on Break (synthetic)
+            rules.setTableOpen(true);
+            isBreakShot = true;
+            placeFixtureBalls(table, {
+                {0, 640.0f, 440.0f}, {1, 640.0f, 310.0f}, {8, 640.0f, 210.0f},
+                {2, 260.0f, 240.0f}, {3, 260.0f, 300.0f}, {4, 260.0f, 360.0f},
+                {5, 260.0f, 420.0f}, {6, 260.0f, 480.0f}, {7, 260.0f, 540.0f},
+                {9, 1020.0f, 240.0f}, {10, 1020.0f, 300.0f}, {11, 1020.0f, 360.0f},
+                {12, 1020.0f, 420.0f}, {13, 1020.0f, 480.0f}, {14, 1020.0f, 540.0f},
+                {15, 340.0f, 540.0f}
+            });
+            break;
+        case 3: // T20: 9-Ball on Break (synthetic)
+            rules.setTableOpen(true);
+            isBreakShot = true;
+            placeFixtureBalls(table, {
+                {0, 640.0f, 440.0f}, {1, 640.0f, 310.0f}, {9, 640.0f, 210.0f},
+                {2, 260.0f, 260.0f}, {3, 260.0f, 320.0f}, {4, 260.0f, 380.0f},
+                {5, 260.0f, 440.0f}, {6, 1020.0f, 260.0f}, {7, 1020.0f, 320.0f},
+                {8, 1020.0f, 440.0f}
+            });
+            break;
+        case 4: // T15: Solid + Stripe simultaneous on open table
+            rules.setTableOpen(true);
+            isBreakShot = false;
+            placeFixtureBalls(table, {
+                {0, 846.0f, 380.0f},
+                {1, 901.0f, 358.8f},
+                {9, 901.0f, 401.2f},
+                {2, 300.0f, 260.0f},
+                {10, 300.0f, 500.0f},
+                {8, 520.0f, 380.0f}
+            });
+            break;
+        case 5: // T16: Early 8-Ball
+            players[0].setBallGroup(BallGroup::SOLID);
+            players[1].setBallGroup(BallGroup::STRIPE);
+            rules.setTableOpen(false);
+            isBreakShot = false;
+            placeFixtureBalls(table, {
+                {0, 640.0f, 400.0f}, {8, 640.0f, 230.0f},
+                {1, 320.0f, 260.0f}, {2, 320.0f, 480.0f},
+                {9, 960.0f, 260.0f}, {10, 960.0f, 480.0f}
+            });
+            break;
+        case 6: // T16B: Legal 8-Ball Win
+            players[0].setBallGroup(BallGroup::SOLID);
+            players[1].setBallGroup(BallGroup::STRIPE);
+            rules.setTableOpen(false);
+            isBreakShot = false;
+            placeFixtureBalls(table, {
+                {0, 640.0f, 400.0f},
+                {8, 640.0f, 230.0f},
+                {9, 320.0f, 500.0f}
+            });
+            break;
+        case 7: // T19: Legal 9-Ball Win
+            rules.setTableOpen(true);
+            isBreakShot = false;
+            placeFixtureBalls(table, {
+                {0, 640.0f, 400.0f},
+                {9, 640.0f, 230.0f}
+            });
+            break;
+        case 8: // T21: 9-Ball + Foul (respot)
+            rules.setTableOpen(true);
+            isBreakShot = false;
+            placeFixtureBalls(table, {
+                {0, 640.0f, 400.0f},
+                {9, 640.0f, 230.0f},
+                {1, 320.0f, 480.0f},
+                {2, 420.0f, 500.0f}
+            });
+            break;
+        case 9: // T12: Scratch & Ball-in-Hand
+            players[0].setBallGroup(BallGroup::SOLID);
+            players[1].setBallGroup(BallGroup::STRIPE);
+            rules.setTableOpen(false);
+            isBreakShot = false;
+            placeFixtureBalls(table, {
+                {0, 640.0f, 340.0f},
+                {1, 460.0f, 380.0f},
+                {8, 860.0f, 380.0f},
+                {9, 980.0f, 380.0f}
+            });
+            break;
+        case 10: // T13B: Wrong First Contact / No Cushion Foul
+            players[0].setBallGroup(BallGroup::SOLID);
+            players[1].setBallGroup(BallGroup::STRIPE);
+            rules.setTableOpen(false);
+            isBreakShot = false;
+            placeFixtureBalls(table, {
+                {0, 640.0f, 380.0f},
+                {9, 820.0f, 380.0f},
+                {1, 540.0f, 440.0f},
+                {8, 340.0f, 260.0f}
+            });
+            break;
+        case 11: // T09: Timeout 15s starting at 6s remaining
+            table.resetBalls(GameType::EIGHT_BALL, 202601u);
+            rules.setTableOpen(true);
+            isBreakShot = true;
+            remainingShotTime = 6.0f;
+            break;
+        default:
+            break;
+    }
+
+    cue.reset();
+    physics.beginShot();
+    pendingPocketEntries.clear();
+    if (audioManager) {
+        audioManager->clearPendingGameplaySfx();
+        audioManager->stopRolling();
+    }
+    state = MatchState::AIMING;
+    statusBannerText = std::string("QA ") + info.id + ": " + info.title;
+    return true;
+}
+
+bool MatchSession::reloadDebugScenario() {
+    if (activeDebugScenarioIndex < 0) {
+        return false;
+    }
+    return loadDebugScenario(activeDebugScenarioIndex);
+}
+
+int MatchSession::getActiveDebugScenarioIndex() const {
+    return activeDebugScenarioIndex;
+}
+
+std::string MatchSession::getActiveDebugScenarioId() const {
+    if (activeDebugScenarioIndex < 0 || activeDebugScenarioIndex >= 12) {
+        return "Normal";
+    }
+    return kDebugScenarios[activeDebugScenarioIndex].id;
+}
+
+void MatchSession::setDebugDiagLogPath(const std::string& path) {
+    debugDiagLogPath = path;
+}
+
+void MatchSession::appendDebugShotLog() const {
+    if (debugDiagLogPath.empty()) {
+        return;
+    }
+    std::ofstream out(debugDiagLogPath.c_str(), std::ios::app);
+    if (!out.is_open()) {
+        return;
+    }
+    out << std::fixed << std::setprecision(6);
+    out << "SHOT mode=" << (config.gameType == GameType::EIGHT_BALL ? "8-Ball" : "9-Ball")
+        << " scenario=" << getActiveDebugScenarioId()
+        << " seed=" << table.getLastRackSeed()
+        << " fixed=" << (table.hasFixedRackSeed() ? 1 : 0)
+        << " dir=(" << debugLastSubmittedShot.direction.x << "," << debugLastSubmittedShot.direction.y << ")"
+        << " power=" << debugLastSubmittedShot.power
+        << " impulse=(" << debugLastImpulse.x << "," << debugLastImpulse.y << ")"
+        << " frames=" << debugShotFrames
+        << " dtMin=" << debugShotDtMin
+        << " dtMax=" << debugShotDtMax
+        << " hit1=" << lastShotResult.firstHitBallNumber
+        << " scr=" << (lastShotResult.cueBallPocketed ? 1 : 0)
+        << " pots=[";
+    for (std::size_t i = 0; i < lastShotResult.pocketedBallNumbers.size(); ++i) {
+        if (i) out << ",";
+        out << lastShotResult.pocketedBallNumbers[i];
+    }
+    out << "] nextP=" << currentPlayerIndex
+        << " fin=" << (lastRuleOutcome.matchFinished ? 1 : 0)
+        << " win=" << winnerPlayerIndex
+        << " reason=\"" << (lastRuleOutcome.matchFinished ? buildWinReasonText() : "") << "\"\n";
+    out << "  START " << debugStartBallSnapshot << "\n";
+    out << std::setprecision(4) << "  END   ";
+    for (const auto& b : table.getBalls()) {
+        out << b.getNumber() << ":" << (b.isPocketed() ? 1 : 0)
+            << "(" << b.getPosition().x << "," << b.getPosition().y << ") ";
+    }
+    out << "\n";
 }
 #endif

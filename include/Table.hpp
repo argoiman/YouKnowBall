@@ -7,6 +7,7 @@ Deskripsi: Definisi kelas Table untuk mengelola geometri meja, bola, dan pocket
 Penulis: Kelompok 9 - DPBO
 */
 
+#include <cstdint>
 #include <vector>
 #include <SFML/Graphics/Rect.hpp>
 #include <SFML/System/Vector2.hpp>
@@ -22,6 +23,12 @@ private:
     std::vector<Ball> balls;
     std::vector<PocketData> pockets;
     std::vector<TableGeometry::CushionSegment> cushions;
+    bool fixedRackSeedEnabled;
+    std::uint32_t fixedRackSeed;
+    std::uint32_t lastRackSeed;
+
+    bool validateRackLayout(GameType gameType) const;
+    void buildNominalRack(GameType gameType);
 
 public:
     Table();
@@ -42,6 +49,13 @@ public:
     void setCueBallPosition(const sf::Vector2f& position);
 
     void resetBalls(GameType gameType);
+    void resetBalls(GameType gameType, std::uint32_t seed);
+    void setFixedRackSeed(std::uint32_t seed);
+    void clearFixedRackSeed();
+    bool hasFixedRackSeed() const;
+    std::uint32_t getFixedRackSeed() const;
+    std::uint32_t getLastRackSeed() const;
+
     void respotBall(int ballNumber);
     bool areAllBallsStopped() const;
 };

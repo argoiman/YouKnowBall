@@ -1,8 +1,11 @@
-﻿build/
+build/
 bin/
 deliverables/
 data/
+data_qa/
 playable/data/
+debug/data/
+debug/data_qa/
 .venv/
 __pycache__/
 *.pyc
@@ -17,3 +20,5 @@ __pycache__/
 .env
 !playable/YouKnowBall.exe
 !playable/*.dll
+!debug/YouKnowBall.exe
+!debug/*.dll

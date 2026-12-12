@@ -12,23 +12,34 @@ Penulis: Kelompok 9 - DPBO
 GameApp::GameApp()
     : running(false),
       activeDisplayMode(DisplayMode::WINDOWED),
-      lastWindowedSize(1280, 720) {
+      lastWindowedSize(1280, 720)
+#ifdef YKB_DEBUG
+      , debugQaDataDir("data_qa"),
+      debugHasFixedSeed(false),
+      debugFixedSeed(202601u)
+#endif
+{
 }
 
 GameApp::~GameApp() = default;
 
 void GameApp::createWindowForMode(DisplayMode mode, sf::Vector2u windowedSize) {
+#ifdef YKB_DEBUG
+    const char* windowTitle = "YouKnowBall [DEBUG QA]";
+#else
+    const char* windowTitle = "YouKnowBall";
+#endif
     if (mode == DisplayMode::FULLSCREEN) {
         sf::VideoMode desktop = sf::VideoMode::getDesktopMode();
         if (desktop.width < 640 || desktop.height < 360) {
             desktop = sf::VideoMode(1280, 720);
         }
-        window.create(desktop, "YouKnowBall", sf::Style::Fullscreen);
+        window.create(desktop, windowTitle, sf::Style::Fullscreen);
         activeDisplayMode = DisplayMode::FULLSCREEN;
     } else {
         const unsigned int w = std::max(640u, windowedSize.x);
         const unsigned int h = std::max(360u, windowedSize.y);
-        window.create(sf::VideoMode(w, h), "YouKnowBall", sf::Style::Default);
+        window.create(sf::VideoMode(w, h), windowTitle, sf::Style::Default);
         activeDisplayMode = DisplayMode::WINDOWED;
         lastWindowedSize = sf::Vector2u(w, h);
     }
@@ -75,6 +86,16 @@ void GameApp::updateViewportForCurrentWindow() {
 }
 
 bool GameApp::initialize() {
+#ifdef YKB_DEBUG
+    const std::string qaDir = debugQaDataDir.empty() ? "data_qa" : debugQaDataDir;
+    storageManager.setFilePaths(qaDir + "/settings.txt", qaDir + "/history.txt");
+    if (debugHasFixedSeed) {
+        matchSession.setFixedRackSeed(debugFixedSeed);
+    }
+    if (!debugDiagLogPath.empty()) {
+        matchSession.setDebugDiagLogPath(debugDiagLogPath);
+    }
+#endif
     storageManager.loadSettings(currentSettings);
     lastWindowedSize = currentSettings.windowSize;
     audioManager.initialize();
@@ -236,3 +257,17 @@ StorageManager& GameApp::getStorageManager() {
 AudioManager& GameApp::getAudioManager() {
     return audioManager;
 }
+
+#ifdef YKB_DEBUG
+void GameApp::configureDebugQa(const std::string& qaDataDir,
+                               bool useFixedSeed,
+                               std::uint32_t fixedSeed,
+                               const std::string& diagLogPath) {
+    if (!qaDataDir.empty()) {
+        debugQaDataDir = qaDataDir;
+    }
+    debugHasFixedSeed = useFixedSeed;
+    debugFixedSeed = fixedSeed;
+    debugDiagLogPath = diagLogPath;
+}
+#endif

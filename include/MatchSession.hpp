@@ -8,6 +8,7 @@ Penulis: Kelompok 9 - DPBO
 */
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -73,6 +74,17 @@ private:
     ShotResult lastShotResult;
     RuleOutcome lastRuleOutcome;
     std::string statusBannerText;
+#ifdef YKB_DEBUG
+    int activeDebugScenarioIndex;
+    std::string debugDiagLogPath;
+    float debugShotDtMin;
+    float debugShotDtMax;
+    int debugShotFrames;
+    ShotCommand debugLastSubmittedShot;
+    sf::Vector2f debugLastImpulse;
+    std::string debugStartBallSnapshot;
+    void appendDebugShotLog() const;
+#endif
 
     void restoreCueBallAfterScratch();
     void updateStatusBannerAfterShot();
@@ -125,8 +137,35 @@ public:
     bool isSettingPower() const;
     bool isBotTurn() const;
     bool isBotPreparingShot() const;
+    bool isBreakShotActive() const;
+
+    // Kontrol seed rack untuk reproduksibilitas pengujian simulasi
+    void setFixedRackSeed(std::uint32_t seed);
+    void clearFixedRackSeed();
+    bool hasFixedRackSeed() const;
+    std::uint32_t getFixedRackSeed() const;
+    std::uint32_t getLastRackSeed() const;
+
 #ifdef YKB_DEBUG
+    struct DebugScenarioInfo {
+        const char* id;
+        const char* title;
+        const char* summary;
+        const char* aimHint;
+        const char* powerHint;
+        GameType mode;
+        bool syntheticBreak;
+    };
+
     void applyDebugGroups();
+    void cancelActiveInput();
+    static int getDebugScenarioCount();
+    static DebugScenarioInfo getDebugScenarioInfo(int index);
+    bool loadDebugScenario(int index);
+    bool reloadDebugScenario();
+    int getActiveDebugScenarioIndex() const;
+    std::string getActiveDebugScenarioId() const;
+    void setDebugDiagLogPath(const std::string& path);
 #endif
 };
 

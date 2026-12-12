@@ -327,6 +327,17 @@ RuleOutcome GameRules::evaluateShot(GameType mode,
                            startState.legalTargets.end(),
                            8) != startState.legalTargets.end());
 
+            bool ownGroupRemaining = false;
+            const BallGroup shooterGroup = shooter.getBallGroup();
+            if (shooterGroup != BallGroup::NONE) {
+                for (const auto& ball : table.getBalls()) {
+                    if (!ball.isPocketed() && getBallGroup(ball.getNumber()) == shooterGroup) {
+                        ownGroupRemaining = true;
+                        break;
+                    }
+                }
+            }
+
             if (!foul && eightWasLegalTarget && isEightBallWin(result, shooter, table)) {
                 outcome.isFoul = false;
                 outcome.matchFinished = true;
@@ -337,7 +348,15 @@ RuleOutcome GameRules::evaluateShot(GameType mode,
             }
 
             outcome.isFoul = true;
-            outcome.foulType = result.cueBallPocketed ? FoulType::SCRATCH : FoulType::POCKETED_8_EARLY;
+            if (result.cueBallPocketed) {
+                outcome.foulType = FoulType::SCRATCH;
+            } else if (!eightWasLegalTarget || ownGroupRemaining) {
+                outcome.foulType = FoulType::POCKETED_8_EARLY;
+            } else if (!legalContact || result.firstHitBallNumber != 8) {
+                outcome.foulType = FoulType::WRONG_BALL_FIRST;
+            } else {
+                outcome.foulType = classifyStandardFoul();
+            }
             outcome.matchFinished = true;
             outcome.winnerIndex = opponentIdx;
             outcome.retainTurn = false;

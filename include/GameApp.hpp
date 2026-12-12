@@ -7,6 +7,7 @@ Deskripsi: Definisi kelas GameApp untuk mengelola siklus hidup, window SFML, dan
 Penulis: Kelompok 9 - DPBO
 */
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <SFML/Graphics.hpp>
@@ -31,6 +32,12 @@ private:
     AppSettings currentSettings;
     DisplayMode activeDisplayMode;
     sf::Vector2u lastWindowedSize;
+#ifdef YKB_DEBUG
+    std::string debugQaDataDir;
+    std::string debugDiagLogPath;
+    bool debugHasFixedSeed;
+    std::uint32_t debugFixedSeed;
+#endif
 
     sf::Vector2f mapEventToLogicalCoords(const sf::Event& event) const;
     void createWindowForMode(DisplayMode mode, sf::Vector2u windowedSize);
@@ -52,6 +59,12 @@ public:
     const AppSettings& getCurrentSettings() const;
     StorageManager& getStorageManager();
     AudioManager& getAudioManager();
+#ifdef YKB_DEBUG
+    void configureDebugQa(const std::string& qaDataDir,
+                          bool useFixedSeed,
+                          std::uint32_t fixedSeed,
+                          const std::string& diagLogPath = "");
+#endif
 };
 
 #endif // GAME_APP_HPP

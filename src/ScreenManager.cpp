@@ -1488,14 +1488,14 @@ namespace RenderHelpers {
         label(target, regular, utf8(session.getStatusBannerText()), 16, 290.0f, 680.0f, INK, false, 600.0f);
 #ifdef YKB_DEBUG
         const char* hintText = (session.getState() == MatchState::FINISHED)
-                                   ? "F1 Debug   R Reset"
-                                   : "F1 Debug   R Reset   Esc Jeda";
+                                   ? "F1 Debug   F2 Skenario   F4 Ulang"
+                                   : "F1 Debug   F2 Skenario   Esc Jeda";
 #else
         const char* hintText = (session.getState() == MatchState::FINISHED)
                                    ? "Pertandingan selesai"
                                    : "Esc Jeda   Space Batal power";
 #endif
-        labelRight(target, regular, hintText, 14, 1106.0f, 681.0f, MUTED, 210.0f);
+        labelRight(target, regular, hintText, 14, 1106.0f, 681.0f, MUTED, 260.0f);
     }
 
     void drawBallInHandPreview(sf::RenderTarget& target, const Table& table,
@@ -1567,6 +1567,7 @@ ScreenManager::ScreenManager(MatchSession& session)
     RenderHelpers::buildPocketTexturePair(cornerCavityTexture, cornerRimTexture, false);
     RenderHelpers::buildPocketTexturePair(sideCavityTexture, sideRimTexture, true);
     RenderHelpers::buildDiamondSeparatorTexture(diamondSeparatorTexture);
+    previewTable.setFixedRackSeed(202601u);
     previewTable.resetBalls(GameType::EIGHT_BALL);
 }
 
@@ -1608,6 +1609,10 @@ void ScreenManager::setScreen(ScreenType screen) {
     pressedControl = -1;
     activeSettingsSlider = -1;
     pauseModal = PauseModal::NONE;
+#ifdef YKB_DEBUG
+    debugScenarioModalOpen = false;
+    debugPressedControl = -1;
+#endif
 
     if (screen != ScreenType::PAUSE && screen != ScreenType::RESULT) {
         pocketAnimations.clear();
@@ -1724,6 +1729,9 @@ void ScreenManager::handleEvent(const sf::Event& event, const sf::Vector2f& logi
         pressedControl = -1;
         activeSettingsSlider = -1;
         swallowNextMouseRelease = false;
+#ifdef YKB_DEBUG
+        debugPressedControl = -1;
+#endif
         if (currentScreen == ScreenType::GAME) {
             matchSession.handleInputEvent(event, logicalMousePosition);
         }
@@ -1947,6 +1955,13 @@ void ScreenManager::handleSetupEvent(const sf::Event& event, sf::Vector2f mouse,
 void ScreenManager::handleGameEvent(const sf::Event& event, sf::Vector2f mouse, bool inBounds) {
     using namespace RenderHelpers;
 
+#ifdef YKB_DEBUG
+    if (debugScenarioModalOpen) {
+        handleDebugScenarioEvent(event, mouse, inBounds);
+        return;
+    }
+#endif
+
     if (event.type == sf::Event::KeyPressed) {
         if (event.key.code == sf::Keyboard::Escape) {
             if (matchSession.getState() != MatchState::FINISHED) {
@@ -2105,6 +2120,31 @@ void ScreenManager::handlePauseEvent(const sf::Event& event, sf::Vector2f mouse,
 
 void ScreenManager::handleResultEvent(const sf::Event& event, sf::Vector2f mouse, bool inBounds) {
     using namespace RenderHelpers;
+
+#ifdef YKB_DEBUG
+    if (debugScenarioModalOpen) {
+        handleDebugScenarioEvent(event, mouse, inBounds);
+        return;
+    }
+    if (event.type == sf::Event::KeyPressed) {
+        if (event.key.code == sf::Keyboard::F2) {
+            debugScenarioModalOpen = true;
+            debugPressedControl = -1;
+            const int activeIdx = matchSession.getActiveDebugScenarioIndex();
+            if (activeIdx >= 0) {
+                debugSelectedScenario = activeIdx;
+            }
+            return;
+        }
+        if (event.key.code == sf::Keyboard::F4) {
+            if (matchSession.reloadDebugScenario()) {
+                pocketAnimations.clear();
+                setScreen(ScreenType::GAME);
+            }
+            return;
+        }
+    }
+#endif
 
     auto activateResult = [&](int id) {
         if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
@@ -2534,21 +2574,213 @@ void ScreenManager::handleExitConfirmEvent(const sf::Event& event, sf::Vector2f 
 }
 
 #ifdef YKB_DEBUG
+namespace {
+
+constexpr int DEBUG_SCENARIO_COUNT = 12;
+constexpr int DBG_SEED_RANDOM = 12;
+constexpr int DBG_SEED_202601 = 13;
+constexpr int DBG_SEED_202602 = 14;
+constexpr int DBG_SEED_202603 = 15;
+constexpr int DBG_SEED_MINUS  = 16;
+constexpr int DBG_SEED_PLUS   = 17;
+constexpr int DBG_BTN_LOAD    = 18;
+constexpr int DBG_BTN_RELOAD  = 19;
+constexpr int DBG_BTN_CLOSE   = 20;
+constexpr int DBG_CTRL_COUNT  = 21;
+
+const sf::FloatRect DBG_MODAL_PANEL{132.0f, 62.0f, 1016.0f, 596.0f};
+const sf::FloatRect DBG_INFO_CARD{752.0f, 136.0f, 370.0f, 214.0f};
+
+sf::FloatRect debugControlRect(int id) {
+    if (id >= 0 && id < DEBUG_SCENARIO_COUNT) {
+        return {158.0f, 136.0f + static_cast<float>(id) * 41.0f, 572.0f, 38.0f};
+    }
+    if (id >= DBG_SEED_RANDOM && id <= DBG_SEED_202602) {
+        const int col = id - DBG_SEED_RANDOM;
+        return {752.0f + static_cast<float>(col) * 126.0f, 408.0f, 118.0f, 34.0f};
+    }
+    if (id >= DBG_SEED_202603 && id <= DBG_SEED_PLUS) {
+        const int col = id - DBG_SEED_202603;
+        return {752.0f + static_cast<float>(col) * 126.0f, 448.0f, 118.0f, 34.0f};
+    }
+    if (id == DBG_BTN_LOAD)   return {752.0f, 504.0f, 370.0f, 40.0f};
+    if (id == DBG_BTN_RELOAD) return {752.0f, 552.0f, 180.0f, 40.0f};
+    if (id == DBG_BTN_CLOSE)  return {942.0f, 552.0f, 180.0f, 40.0f};
+    return {};
+}
+
+const char* debugStateName(MatchState st) {
+    switch (st) {
+        case MatchState::SETUP: return "SETUP";
+        case MatchState::AIMING: return "AIMING";
+        case MatchState::POWER_SETTING: return "POWER";
+        case MatchState::SIMULATING: return "SIM";
+        case MatchState::BALL_IN_HAND: return "BIH";
+        case MatchState::PAUSED: return "PAUSED";
+        case MatchState::FINISHED: return "FINISHED";
+        default: return "-";
+    }
+}
+
+const char* debugGroupName(GameType mode, BallGroup g, bool open) {
+    if (mode == GameType::NINE_BALL) return "9-Ball";
+    if (open || g == BallGroup::NONE) return "Terbuka";
+    return (g == BallGroup::SOLID) ? "Polos" : "Garis";
+}
+
+} // namespace
+
 bool ScreenManager::handleDebugKey(sf::Keyboard::Key key) {
     switch (key) {
-        case sf::Keyboard::F1: debugOverlay = !debugOverlay; return true;
-        case sf::Keyboard::F2:
-            if (debugOverlay) matchSession.applyDebugGroups();
+        case sf::Keyboard::F1:
+            debugOverlay = !debugOverlay;
             return true;
-        case sf::Keyboard::R: matchSession.restartMatch(); break;
+        case sf::Keyboard::F2: {
+            matchSession.cancelActiveInput();
+            debugScenarioModalOpen = true;
+            debugPressedControl = -1;
+            const int activeIdx = matchSession.getActiveDebugScenarioIndex();
+            if (activeIdx >= 0) {
+                debugSelectedScenario = activeIdx;
+            }
+            return true;
+        }
+        case sf::Keyboard::F3:
+            matchSession.applyDebugGroups();
+            return true;
+        case sf::Keyboard::F4:
+            if (matchSession.reloadDebugScenario()) {
+                pocketAnimations.clear();
+            }
+            return true;
+        case sf::Keyboard::R:
+            matchSession.restartMatch();
+            break;
         case sf::Keyboard::Num8:
-        case sf::Keyboard::Numpad8: matchSession.setGameMode(GameType::EIGHT_BALL); break;
+        case sf::Keyboard::Numpad8:
+            matchSession.setGameMode(GameType::EIGHT_BALL);
+            break;
         case sf::Keyboard::Num9:
-        case sf::Keyboard::Numpad9: matchSession.setGameMode(GameType::NINE_BALL); break;
-        default: return false;
+        case sf::Keyboard::Numpad9:
+            matchSession.setGameMode(GameType::NINE_BALL);
+            break;
+        default:
+            return false;
     }
     pocketAnimations.clear();
     return true;
+}
+
+void ScreenManager::handleDebugScenarioEvent(const sf::Event& event, sf::Vector2f mouse, bool inBounds) {
+    auto closeModal = [&](bool fromMouse) {
+        debugScenarioModalOpen = false;
+        debugPressedControl = -1;
+        if (fromMouse) {
+            swallowNextMouseRelease = true;
+        }
+    };
+
+    auto loadSelected = [&](int index, bool fromMouse) {
+        if (matchSession.loadDebugScenario(index)) {
+            debugSelectedScenario = index;
+            pocketAnimations.clear();
+            if (currentScreen != ScreenType::GAME) {
+                previousScreen = currentScreen;
+                currentScreen = ScreenType::GAME;
+                focusedControl = 0;
+                pressedControl = -1;
+                syncMusicForScreen();
+            }
+            closeModal(fromMouse);
+        }
+    };
+
+    auto activateDebugControl = [&](int id) {
+        if (id >= 0 && id < DEBUG_SCENARIO_COUNT) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+            debugSelectedScenario = id;
+            return;
+        }
+        if (id == DBG_SEED_RANDOM) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+            matchSession.clearFixedRackSeed();
+        } else if (id == DBG_SEED_202601) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+            matchSession.setFixedRackSeed(202601u);
+        } else if (id == DBG_SEED_202602) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+            matchSession.setFixedRackSeed(202602u);
+        } else if (id == DBG_SEED_202603) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+            matchSession.setFixedRackSeed(202603u);
+        } else if (id == DBG_SEED_MINUS) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+            const std::uint32_t cur = matchSession.hasFixedRackSeed()
+                                          ? matchSession.getFixedRackSeed()
+                                          : matchSession.getLastRackSeed();
+            matchSession.setFixedRackSeed((cur > 1u) ? (cur - 1u) : 1u);
+        } else if (id == DBG_SEED_PLUS) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CHANGE);
+            const std::uint32_t cur = matchSession.hasFixedRackSeed()
+                                          ? matchSession.getFixedRackSeed()
+                                          : matchSession.getLastRackSeed();
+            matchSession.setFixedRackSeed(cur + 1u);
+        } else if (id == DBG_BTN_LOAD) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
+            loadSelected(debugSelectedScenario, true);
+        } else if (id == DBG_BTN_RELOAD) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
+            const int targetIdx = (matchSession.getActiveDebugScenarioIndex() >= 0)
+                                      ? matchSession.getActiveDebugScenarioIndex()
+                                      : debugSelectedScenario;
+            loadSelected(targetIdx, true);
+        } else if (id == DBG_BTN_CLOSE) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
+            closeModal(true);
+        }
+    };
+
+    if ((event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased) &&
+        event.mouseButton.button == sf::Mouse::Left) {
+        int hit = -1;
+        if (inBounds) {
+            for (int i = 0; i < DBG_CTRL_COUNT; ++i) {
+                if (debugControlRect(i).contains(mouse)) {
+                    hit = i;
+                    break;
+                }
+            }
+        }
+        if (event.type == sf::Event::MouseButtonPressed) {
+            debugPressedControl = hit;
+            if (hit >= 0 && hit < DEBUG_SCENARIO_COUNT) {
+                debugSelectedScenario = hit;
+            }
+        } else {
+            const bool fire = (hit >= 0 && hit == debugPressedControl);
+            debugPressedControl = -1;
+            if (fire) {
+                activateDebugControl(hit);
+            }
+        }
+    } else if (event.type == sf::Event::KeyPressed) {
+        const auto key = event.key.code;
+        if (key == sf::Keyboard::Escape || key == sf::Keyboard::F2) {
+            closeModal(false);
+        } else if (key == sf::Keyboard::Up) {
+            debugSelectedScenario = (debugSelectedScenario + DEBUG_SCENARIO_COUNT - 1) % DEBUG_SCENARIO_COUNT;
+        } else if (key == sf::Keyboard::Down) {
+            debugSelectedScenario = (debugSelectedScenario + 1) % DEBUG_SCENARIO_COUNT;
+        } else if (key == sf::Keyboard::Return || key == sf::Keyboard::Space) {
+            if (audioManager) audioManager->playSfx(SoundType::UI_CLICK);
+            loadSelected(debugSelectedScenario, false);
+        } else if (key == sf::Keyboard::F4) {
+            const int targetIdx = (matchSession.getActiveDebugScenarioIndex() >= 0)
+                                      ? matchSession.getActiveDebugScenarioIndex()
+                                      : debugSelectedScenario;
+            loadSelected(targetIdx, false);
+        }
+    }
 }
 
 void ScreenManager::drawDebugOverlay(sf::RenderTarget& target) const {
@@ -2589,11 +2821,138 @@ void ScreenManager::drawDebugOverlay(sf::RenderTarget& target) const {
         drawThickLine(target, ball.getPosition(), ball.getPosition() + ball.getVelocity() * 0.055f,
                       1.f, sf::Color::White);
     }
+
+    // Panel telemetri ringkas di sudut kiri atas (bebas dari kartu HUD, bingkai kayu, dan tray)
+    const sf::FloatRect infoBox{10.0f, 12.0f, 188.0f, 82.0f};
+    fillRect(target, infoBox, PANEL);
+    fillRect(target, {infoBox.left, infoBox.top, infoBox.width, 2.0f}, ICE);
+
+    const auto mode = matchSession.getConfig().gameType;
+    const int activeIdx = matchSession.getActivePlayerIndex();
+    const auto& activePlayer = matchSession.getActivePlayer();
+    const std::string line1 = "QA: " + matchSession.getActiveDebugScenarioId() +
+                              "  " + debugStateName(matchSession.getState());
+    const std::string line2 = std::string(modeName(mode)) + "  P" + std::to_string(activeIdx + 1) +
+                              " " + debugGroupName(mode, activePlayer.getBallGroup(), matchSession.getRules().isTableOpen());
+    const std::string line3 = std::string("Break: ") + (matchSession.isBreakShotActive() ? "Ya" : "Tidak") +
+                              "  Seed: " + std::to_string(matchSession.getLastRackSeed());
+    const std::string line4 = std::string("Mode seed: ") +
+                              (matchSession.hasFixedRackSeed() ? "Tetap" : "Acak");
+
+    label(target, fontBold, utf8(line1), 13, 18.0f, 17.0f, ICE, false, 174.0f);
+    label(target, fontRegular, utf8(line2), 13, 18.0f, 35.0f, INK, false, 174.0f);
+    label(target, fontRegular, utf8(line3), 12, 18.0f, 53.0f, MUTED, false, 174.0f);
+    label(target, fontRegular, utf8(line4), 12, 18.0f, 70.0f, MUTED, false, 174.0f);
+
     fillRect(target, {160, 672, 960, 36}, PANEL);
-    const bool eight = matchSession.getConfig().gameType == GameType::EIGHT_BALL;
-    label(target, fontBold, "Debug", 17, 174, 679, ICE);
-    label(target, fontRegular, eight ? "F1 Tutup   R Reset   8 / 9 Ganti mode   F2 Uji kelompok" :
-          "F1 Tutup   R Reset   8 / 9 Ganti mode", 16, 242, 680, INK);
+    label(target, fontBold, "Debug QA", 16, 174, 680, ICE);
+    label(target, fontRegular,
+          "F1 Tutup   F2 Skenario   F4 Ulang   R Reset   8/9 Mode   F3 Kelompok",
+          15, 260, 681, INK);
+}
+
+void ScreenManager::drawDebugScenarioModal(sf::RenderTarget& target) const {
+    using namespace RenderHelpers;
+
+    fillRect(target, {0.0f, 0.0f, 1280.0f, 720.0f}, sf::Color(8, 14, 12, 206));
+    drawPanelBox(target, DBG_MODAL_PANEL, ICE, 3.0f);
+
+    label(target, fontBold, "Debug QA: Pemilihan Skenario dan Seed Rack", 24, 158.0f, 80.0f, INK);
+    const std::string storageNote = storageManager
+                                        ? ("Penyimpanan terisolasi: " + storageManager->getHistoryFilePath())
+                                        : "Penyimpanan terisolasi: data_qa/history.txt";
+    label(target, fontRegular, utf8(storageNote), 14, 158.0f, 110.0f, MUTED, false, 700.0f);
+    const std::string activeBadge = "Aktif: " + matchSession.getActiveDebugScenarioId();
+    labelRight(target, fontBold, utf8(activeBadge), 15, 1122.0f, 86.0f, COLOR_DIAMOND, 240.0f);
+    fillRect(target, {158.0f, 130.0f, 964.0f, 1.0f}, EDGE_SUBTLE);
+
+    // Daftar 12 skenario QA di sisi kiri
+    const int activeIdx = matchSession.getActiveDebugScenarioIndex();
+    for (int i = 0; i < DEBUG_SCENARIO_COUNT; ++i) {
+        const sf::FloatRect r = debugControlRect(i);
+        const auto info = MatchSession::getDebugScenarioInfo(i);
+        const bool selected = (i == debugSelectedScenario);
+        const bool hovered = r.contains(static_cast<float>(mousePosition.x), static_cast<float>(mousePosition.y));
+        const bool pressed = (debugPressedControl == i);
+
+        const sf::Color edge = selected ? ICE : (hovered ? ICE : CONTROL_EDGE);
+        fillRect(target, r, edge);
+        const float b = selected ? 2.0f : 1.0f;
+        sf::Color bg = selected ? CONTROL_SELECTED : (pressed ? CONTROL_PRESSED : (hovered ? CONTROL_HOVER : CONTROL));
+        fillRect(target, {r.left + b, r.top + b, r.width - 2.0f * b, r.height - 2.0f * b}, bg);
+
+        label(target, fontBold, info.id, 15, r.left + 12.0f, r.top + 9.0f,
+              selected ? ICE : COLOR_DIAMOND);
+        label(target, fontRegular, utf8(info.title), 15, r.left + 74.0f, r.top + 9.0f,
+              INK, false, 412.0f);
+        const std::string modeTag = (info.mode == GameType::EIGHT_BALL) ? "8-Ball" : "9-Ball";
+        labelRight(target, fontBold, modeTag, 13, r.left + r.width - 14.0f, r.top + 10.0f,
+                   (i == activeIdx) ? SUCCESS_TEXT : MUTED, 64.0f);
+    }
+
+    // Panel detail skenario terpilih di sisi kanan atas
+    const auto sel = MatchSession::getDebugScenarioInfo(debugSelectedScenario);
+    drawPanelBox(target, DBG_INFO_CARD, EDGE_SUBTLE, 1.0f);
+    fillRect(target, {DBG_INFO_CARD.left, DBG_INFO_CARD.top, DBG_INFO_CARD.width, 3.0f},
+             sel.syntheticBreak ? COLOR_DIAMOND : ICE);
+    label(target, fontBold, std::string(sel.id) + "  " + modeName(sel.mode), 18,
+          DBG_INFO_CARD.left + 14.0f, DBG_INFO_CARD.top + 12.0f, ICE, false, 342.0f);
+    label(target, fontBold, utf8(sel.title), 15,
+          DBG_INFO_CARD.left + 14.0f, DBG_INFO_CARD.top + 38.0f, INK, false, 342.0f);
+    labelWrapped(target, fontRegular, utf8(sel.summary), 14,
+                 DBG_INFO_CARD.left + 14.0f, DBG_INFO_CARD.top + 62.0f, 342.0f, 19.0f, MUTED);
+
+    label(target, fontBold, "Titik Bidik:", 13, DBG_INFO_CARD.left + 14.0f, DBG_INFO_CARD.top + 124.0f, COLOR_DIAMOND);
+    label(target, fontRegular, utf8(sel.aimHint), 14, DBG_INFO_CARD.left + 92.0f, DBG_INFO_CARD.top + 123.0f, INK, false, 264.0f);
+    label(target, fontBold, "Rentang PWR:", 13, DBG_INFO_CARD.left + 14.0f, DBG_INFO_CARD.top + 148.0f, COLOR_DIAMOND);
+    label(target, fontRegular, utf8(sel.powerHint), 14, DBG_INFO_CARD.left + 104.0f, DBG_INFO_CARD.top + 147.0f, INK, false, 252.0f);
+    if (sel.syntheticBreak) {
+        label(target, fontBold, "Catatan: susunan break sintetis untuk pengujian aturan.", 13,
+              DBG_INFO_CARD.left + 14.0f, DBG_INFO_CARD.top + 178.0f, COLOR_DIAMOND, false, 342.0f);
+    } else {
+        label(target, fontRegular, "Pukulan dieksekusi melalui fisika dan aturan sebenarnya.", 13,
+              DBG_INFO_CARD.left + 14.0f, DBG_INFO_CARD.top + 178.0f, MUTED, false, 342.0f);
+    }
+
+    // Bagian kontrol Fixed Seed untuk uji variasi break
+    const bool fixed = matchSession.hasFixedRackSeed();
+    const std::string seedHeader = fixed
+                                       ? ("Seed Rack: Tetap " + std::to_string(matchSession.getFixedRackSeed()))
+                                       : "Seed Rack: Acak";
+    label(target, fontBold, seedHeader, 16, 752.0f, 364.0f, INK, false, 250.0f);
+    labelRight(target, fontRegular, "Terakhir: " + std::to_string(matchSession.getLastRackSeed()),
+               13, 1122.0f, 367.0f, MUTED, 140.0f);
+
+    const std::uint32_t curFixed = matchSession.getFixedRackSeed();
+    const char* seedLabels[6] = {"Acak", "202601", "202602", "202603", "Seed -1", "Seed +1"};
+    const bool seedSelected[6] = {
+        !fixed,
+        fixed && curFixed == 202601u,
+        fixed && curFixed == 202602u,
+        fixed && curFixed == 202603u,
+        false,
+        false
+    };
+    for (int i = 0; i < 6; ++i) {
+        const int id = DBG_SEED_RANDOM + i;
+        drawControlButton(target, fontBold, debugControlRect(id), seedLabels[i], mousePosition,
+                          false, debugPressedControl == id, seedSelected[i],
+                          ButtonStyle::SECONDARY, true, false, false, false, 14);
+    }
+
+    // Tiga tombol aksi utama
+    drawControlButton(target, fontBold, debugControlRect(DBG_BTN_LOAD), "Muat Skenario", mousePosition,
+                      false, debugPressedControl == DBG_BTN_LOAD, false,
+                      ButtonStyle::PRIMARY, true, false, false, false, 17);
+    drawControlButton(target, fontBold, debugControlRect(DBG_BTN_RELOAD), "Ulang Skenario", mousePosition,
+                      false, debugPressedControl == DBG_BTN_RELOAD, false,
+                      ButtonStyle::SECONDARY, true, false, false, false, 16);
+    drawControlButton(target, fontBold, debugControlRect(DBG_BTN_CLOSE), "Tutup", mousePosition,
+                      false, debugPressedControl == DBG_BTN_CLOSE, false,
+                      ButtonStyle::SECONDARY, true, false, false, false, 16);
+
+    label(target, fontRegular, "Atas/Bawah pilih   Enter muat   Esc/F2 tutup",
+          13, 937.0f, 608.0f, MUTED, true);
 }
 #endif
 
@@ -2784,7 +3143,12 @@ void ScreenManager::drawGameplayScene(sf::RenderTarget& target, bool interactive
     RenderHelpers::drawPowerBar(target, matchSession.getCue(), fontBold);
     RenderHelpers::drawMatchStatusBar(target, matchSession, fontBold, fontRegular);
 #ifdef YKB_DEBUG
-    if (debugOverlay) drawDebugOverlay(target);
+    if (interactiveOverlays && debugOverlay) {
+        drawDebugOverlay(target);
+    }
+    if (interactiveOverlays && debugScenarioModalOpen) {
+        drawDebugScenarioModal(target);
+    }
 #endif
 }
 
@@ -2910,6 +3274,11 @@ void ScreenManager::drawResultOverlay(sf::RenderTarget& target) {
                       focusedControl == 0, pressedControl == 0, false, ButtonStyle::PRIMARY);
     drawControlButton(target, fontBold, RESULT_BUTTONS[1], "Menu Utama", mousePosition,
                       focusedControl == 1, pressedControl == 1, false, ButtonStyle::SECONDARY);
+#ifdef YKB_DEBUG
+    if (debugScenarioModalOpen) {
+        drawDebugScenarioModal(target);
+    }
+#endif
 }
 
 void ScreenManager::drawHistory(sf::RenderTarget& target) {
@@ -3148,7 +3517,9 @@ void ScreenManager::drawSettings(sf::RenderTarget& target) {
         label(target, fontBold, utf8(settingsStatusMessage), 16, 304.0f, 500.0f,
               settingsStatusIsError ? DANGER_TEXT : SUCCESS_TEXT, false, 672.0f);
     } else {
-        label(target, fontRegular, "Tekan Simpan untuk menerapkan dan menulis pengaturan ke data/settings.txt.",
+        const std::string settingsPath = storageManager ? storageManager->getSettingsFilePath() : "data/settings.txt";
+        label(target, fontRegular,
+              utf8("Tekan Simpan untuk menerapkan dan menulis pengaturan ke " + settingsPath + "."),
               15, 304.0f, 502.0f, MUTED, false, 672.0f);
     }
 
@@ -3389,6 +3760,11 @@ void ScreenManager::update(float deltaTime) {
         if (matchSession.getState() == MatchState::PAUSED) {
             return;
         }
+#ifdef YKB_DEBUG
+        if (debugScenarioModalOpen) {
+            return;
+        }
+#endif
 
         for (auto& animation : pocketAnimations) {
             animation.elapsed += deltaTime;

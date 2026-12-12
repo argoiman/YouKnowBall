@@ -38,6 +38,7 @@ private:
     float restitution;
     float stopThreshold;
     float substepDuration;
+    float substepAccumulator;
     float currentSubstepOffset;
 
     ShotResult currentResult;
